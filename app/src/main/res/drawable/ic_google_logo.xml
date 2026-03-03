@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Google "G" logo - four-color quadrants (official brand colors) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Blue - top right quadrant -->
+    <path
+        android:fillColor="#4285F4"
+        android:pathData="M12,2 A10,10 0 0,1 22,12 L12,12 Z" />
+    <!-- Green - bottom right quadrant -->
+    <path
+        android:fillColor="#34A853"
+        android:pathData="M22,12 A10,10 0 0,1 12,22 L12,12 Z" />
+    <!-- Yellow - bottom left quadrant -->
+    <path
+        android:fillColor="#FBBC05"
+        android:pathData="M12,22 A10,10 0 0,1 2,12 L12,12 Z" />
+    <!-- Red - top left quadrant -->
+    <path
+        android:fillColor="#EA4335"
+        android:pathData="M2,12 A10,10 0 0,1 12,2 L12,12 Z" />
+</vector>

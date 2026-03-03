@@ -1,0 +1,65 @@
+package com.example.scanner.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.scanner.ui.theme.Surface
+import com.example.scanner.ui.theme.TextPrimary
+import com.example.scanner.ui.theme.TextSecondary
+import com.example.scanner.ui.theme.Primary
+
+@Composable
+fun VaccinationScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Surface)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            modifier = Modifier.size(72.dp),
+            tint = Primary
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            "Vaccination",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            "Scan an animal and mark as vaccinated.",
+            fontSize = 16.sp,
+            color = TextSecondary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(32.dp))
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                "Use the device scan button to read the ear tag, then record vaccination here.",
+                modifier = Modifier.padding(16.dp),
+                fontSize = 14.sp,
+                color = TextSecondary
+            )
+        }
+    }
+}

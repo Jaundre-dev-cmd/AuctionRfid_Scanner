@@ -1,0 +1,170 @@
+package com.example.scanner.auth
+
+import android.content.Context
+import android.util.Log
+import com.google.gson.Gson
+import com.example.scanner.api.LoginRequest
+import com.example.scanner.api.LoginResponse
+import com.example.scanner.api.TokenHolder
+import com.example.scanner.api.UserProfile
+import com.example.scanner.api.authApi
+import com.example.scanner.api.toUserProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.io.IOException
+import javax.net.ssl.SSLException
+
+private const val PREFS_NAME = "buffalo_auth"
+private const val KEY_TOKEN = "auth_token"
+private const val KEY_EMAIL = "user_email"
+private const val KEY_PROFILE = "user_profile"
+
+private val gson = Gson()
+
+/** Strip leading "Bearer " so we always send exactly "Bearer <token>" in the header. */
+private fun normalizeBearerToken(value: String): String =
+    value.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+
+class SessionManager(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        TokenHolder.token = prefs.getString(KEY_TOKEN, null)
+    }
+
+    fun isLoggedIn(): Boolean = getToken() != null
+
+    fun getToken(): String? = prefs.getString(KEY_TOKEN, null)
+
+    fun getEmail(): String? = prefs.getString(KEY_EMAIL, null)
+
+    fun saveToken(token: String?) {
+        prefs.edit().putString(KEY_TOKEN, token).apply()
+        TokenHolder.token = token
+    }
+
+    fun saveEmail(email: String?) {
+        prefs.edit().putString(KEY_EMAIL, email).apply()
+    }
+
+    fun saveProfile(profile: UserProfile?) {
+        prefs.edit().putString(KEY_PROFILE, profile?.let { gson.toJson(it) }).apply()
+    }
+
+    fun getProfile(): UserProfile? {
+        val json = prefs.getString(KEY_PROFILE, null) ?: return null
+        return try { gson.fromJson(json, UserProfile::class.java) } catch (_: Exception) { null }
+    }
+
+    fun logout() {
+        saveToken(null)
+        saveEmail(null)
+        saveProfile(null)
+    }
+
+    sealed class ProfileResult {
+        data class Success(val profile: UserProfile) : ProfileResult()
+        data object NotFound : ProfileResult()
+        data object NoEmail : ProfileResult()
+        data class Error(val message: String) : ProfileResult()
+    }
+
+    /** Fetches user: saved from login, then GET auth/me, then GET users/by-email. Never shows "user not found" when logged in. */
+    suspend fun fetchProfile(): ProfileResult = withContext(Dispatchers.IO) {
+        val email = getEmail()?.trim()?.takeIf { it.isNotBlank() }
+        if (getToken().isNullOrBlank()) return@withContext ProfileResult.Error("Not logged in")
+        if (email == null) return@withContext ProfileResult.NoEmail
+
+        getProfile()?.let { return@withContext ProfileResult.Success(it) }
+
+        try {
+            val meResponse = authApi.getMe()
+            if (meResponse.isSuccessful) {
+                val profile = meResponse.body()?.toUserProfile() ?: UserProfile(email = email)
+                saveProfile(profile)
+                return@withContext ProfileResult.Success(profile)
+            }
+        } catch (_: Exception) { }
+
+        try {
+            Log.d("SessionManager", "Trying by-email with: $email")
+            val response = authApi.getUserByEmail(email)
+            when (response.code()) {
+                200 -> {
+                    val body = response.body()
+                    val profile = body?.toUserProfile() ?: UserProfile(email = email)
+                    saveProfile(profile)
+                    ProfileResult.Success(profile)
+                }
+                404 -> {
+                    saveProfile(UserProfile(email = email))
+                    ProfileResult.Success(UserProfile(email = email))
+                }
+                401 -> ProfileResult.Error("Session expired. Please log in again.")
+                else -> {
+                    saveProfile(UserProfile(email = email))
+                    ProfileResult.Success(UserProfile(email = email))
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("SessionManager", "fetchProfile failed", e)
+            saveProfile(UserProfile(email = email))
+            ProfileResult.Success(UserProfile(email = email))
+        }
+    }
+
+    sealed class LoginResult {
+        data object Success : LoginResult()
+        data object InvalidCredentials : LoginResult()
+        data class Error(val message: String) : LoginResult()
+    }
+
+    suspend fun login(email: String, password: String): LoginResult = withContext(Dispatchers.IO) {
+        if (email.isBlank() || password.isBlank()) {
+            return@withContext LoginResult.Error("Email and password are required")
+        }
+        try {
+            val response = authApi.login(LoginRequest(email = email.trim(), password = password))
+            when (response.code()) {
+                200 -> {
+                    val body = response.body()
+                    val raw = body?.token?.takeIf { it.isNotBlank() }
+                        ?: body?.access_token?.takeIf { it.isNotBlank() }
+                        ?: body?.accessToken?.takeIf { it.isNotBlank() }
+                    if (!raw.isNullOrBlank()) {
+                        saveToken(normalizeBearerToken(raw))
+                        saveEmail(email.trim())
+                        body?.user?.toUserProfile()?.let { saveProfile(it) }
+                    }
+                    LoginResult.Success
+                }
+                401 -> LoginResult.InvalidCredentials
+                500 -> LoginResult.Error("Server error. Please try again later.")
+                else -> LoginResult.Error("Login failed (${response.code()})")
+            }
+        } catch (e: HttpException) {
+            when (e.code()) {
+                401 -> LoginResult.InvalidCredentials
+                500 -> LoginResult.Error("Server error. Please try again later.")
+                else -> LoginResult.Error(e.message() ?: "Request failed")
+            }
+        } catch (e: UnknownHostException) {
+            LoginResult.Error("Cannot reach server. Check Wi‑Fi or try again later.")
+        } catch (e: SocketTimeoutException) {
+            LoginResult.Error("Request timed out. Try again.")
+        } catch (e: ConnectException) {
+            LoginResult.Error("Connection failed. Server may be unavailable.")
+        } catch (e: SSLException) {
+            LoginResult.Error("Secure connection failed: ${e.message ?: "SSL error"}")
+        } catch (e: IOException) {
+            val msg = e.message?.takeIf { it.isNotBlank() } ?: "Network error"
+            LoginResult.Error(msg)
+        } catch (e: Exception) {
+            LoginResult.Error(e.message ?: "Something went wrong")
+        }
+    }
+}

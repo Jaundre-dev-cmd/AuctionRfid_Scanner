@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder: replace with logo_buffalo_analytics.png (export your PDF logo to PNG) for your Buffalo Analytics logo -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#2A555E"
+        android:pathData="M60,20 L100,60 L60,100 L20,60 Z" />
+</vector>

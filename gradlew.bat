@@ -59,6 +59,11 @@ set JAVA_EXE=%JAVA_HOME%/bin/java.exe
 
 if exist "%JAVA_EXE%" goto execute
 
+@rem Fallback: use project JDK if JAVA_HOME is broken (e.g. ";C:\...\bin" on this machine)
+set JAVA_HOME=C:\Program Files\Java\jdk-22
+set JAVA_EXE=%JAVA_HOME%\bin\java.exe
+if exist "%JAVA_EXE%" goto execute
+
 echo. 1>&2
 echo ERROR: JAVA_HOME is set to an invalid directory: %JAVA_HOME% 1>&2
 echo. 1>&2
@@ -72,9 +77,12 @@ goto fail
 
 set CLASSPATH=
 
+@rem Strip trailing backslash from args (e.g. assembleDebug\ -> assembleDebug) so build works
+set "GRADLE_ARGS=%*"
+if "%GRADLE_ARGS:~-1%"=="\" set "GRADLE_ARGS=%GRADLE_ARGS:~0,-1%"
 
 @rem Execute Gradle
-"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" -jar "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" %*
+"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" -jar "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" %GRADLE_ARGS%
 
 :end
 @rem End local scope for the variables with windows NT shell

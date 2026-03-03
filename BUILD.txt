@@ -1,0 +1,18 @@
+HOW TO BUILD (no more Gradle errors)
+====================================
+
+The error happens when you type a BACKSLASH at the end of the command.
+
+WRONG (causes "Task 'assembleDebug\' not found"):
+  .\gradlew assembleDebug\
+
+CORRECT:
+  .\gradlew assembleDebug
+
+No backslash after "assembleDebug".
+
+EASY OPTIONS (no typing):
+  1. In terminal, run:  .\build.ps1
+  2. In Cursor/VS Code: Terminal menu -> Run Task -> "Build debug APK"
+
+APK output: app\build\outputs\apk\debug\app-debug.apk
