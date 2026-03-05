@@ -37,10 +37,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MonitorWeight
@@ -73,6 +77,17 @@ private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
 private enum class AppSection { HOME, VACCINATION, WEIGHT_IN, MOVEMENT }
+
+private fun isScannerReady(status: String): Boolean {
+    val normalized = status.trim().lowercase(Locale.getDefault())
+    // Only treat scanner as ready when serial port is explicitly opened.
+    // This avoids false positives from texts like "Opening serial...".
+    return normalized.startsWith("serial open:")
+}
+
+private fun isScannerArmedAndReady(status: String, isArmed: Boolean): Boolean {
+    return isArmed && isScannerReady(status)
+}
 
 data class ScannedTag(
     val id: String,
@@ -206,18 +221,19 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (selectedSection != AppSection.HOME) {
-                                            TextButton(
-                                                onClick = { selectedSection = AppSection.HOME },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                            ) {
-                                                Text("Home", color = Primary, fontWeight = FontWeight.SemiBold)
+                                            IconButton(onClick = { selectedSection = AppSection.HOME }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ArrowBack,
+                                                    contentDescription = "Back",
+                                                    tint = Primary
+                                                )
                                             }
                                             Spacer(modifier = Modifier.width(8.dp))
                                         }
                                         Text(
                                             when (selectedSection) {
-                                                AppSection.HOME -> "Livestock Scanner"
-                                                AppSection.VACCINATION -> "Vaccination"
+                                                AppSection.HOME -> ""
+                                                AppSection.VACCINATION -> ""
                                                 AppSection.WEIGHT_IN -> "Weight In"
                                                 AppSection.MOVEMENT -> "Animal Movement"
                                             },
@@ -226,26 +242,39 @@ class MainActivity : ComponentActivity() {
                                             color = Primary
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { showLoginScreen = true },
-                                        modifier = Modifier.size(40.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.Person,
-                                            contentDescription = "Profile",
-                                            tint = Color(0xFF424242),
-                                            modifier = Modifier.size(24.dp)
-                                        )
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                            horizontalAlignment = Alignment.Start
+                                        ) {
+                                            TopBarStatusPill(
+                                                label = "GPS",
+                                                isActive = latestLocation.value != null || manualLocation.value != null
+                                            )
+                                            TopBarStatusPill(
+                                                label = "SIG",
+                                                isActive = isNetworkConnected.value
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { showLoginScreen = true },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Person,
+                                                contentDescription = "Profile",
+                                                tint = Color(0xFF424242),
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
                         }
-                        StatusBar(
-                            hasGps = latestLocation.value != null || manualLocation.value != null,
-                            hasSignal = isNetworkConnected.value,
-                            scanCount = scannedTags.size
-                        )
                         LaunchedEffect(selectedSection) {
                             val activity = context as? MainActivity
                             activity?.currentSectionForLocation = selectedSection
@@ -280,7 +309,11 @@ class MainActivity : ComponentActivity() {
                                     onClearManualLocation = {
                                         manualLocation.value = null
                                         saveManualLocationToPrefs()
-                                    }
+                                    },
+                                    scannerReady = isScannerArmedAndReady(
+                                        status = serialStatusState.value,
+                                        isArmed = continuousScanState.value
+                                    )
                                 )
                                 AppSection.WEIGHT_IN -> WeightInScreen()
                                 AppSection.MOVEMENT -> AnimalMovementScreen()
@@ -751,15 +784,16 @@ private fun HomeMenuScreen(
     onOpenWeightIn: () -> Unit,
     onOpenMovement: () -> Unit
 ) {
+    val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF5F5F5))
-            .padding(horizontal = 16.dp, vertical = 20.dp),
+            .background(Color(0xFFE9E9E9))
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Spacer to mimic wireframe top breathing room before cards.
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -803,6 +837,30 @@ private fun HomeMenuScreen(
 }
 
 @Composable
+private fun TopBarStatusPill(label: String, isActive: Boolean) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(
+                    color = if (isActive) Color(0xFF2E7D32) else Color(0xFFC62828),
+                    shape = CircleShape
+                )
+        )
+        Text(
+            text = label,
+            color = Color(0xFF616161),
+            fontSize = 9.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
 private fun HomeFunctionCard(
     title: String,
     icon: ImageVector,
@@ -811,27 +869,35 @@ private fun HomeFunctionCard(
 ) {
     Card(
         onClick = onClick,
-        modifier = modifier.height(132.dp),
+        modifier = modifier.height(140.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Primary,
-                modifier = Modifier.size(36.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .background(Color(0xFFF3F3F3), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Primary,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
             Text(
                 text = title,
-                color = Primary,
-                fontSize = 17.sp,
+                color = Color.Black,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -840,13 +906,12 @@ private fun HomeFunctionCard(
 
 @Composable
 private fun HomePlaceholderCard(modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier.height(120.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(8.dp)
-    ) {
-        Spacer(modifier = Modifier.fillMaxSize())
-    }
+    Box(
+        modifier = modifier
+            .height(140.dp)
+            .background(Color(0xFFF8F8F8), RoundedCornerShape(12.dp))
+            .border(width = 1.dp, color = Color(0xFFD8D8D8), shape = RoundedCornerShape(12.dp))
+    )
 }
 
 @Composable

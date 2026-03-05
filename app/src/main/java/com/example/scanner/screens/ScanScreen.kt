@@ -1,9 +1,17 @@
 package vet.buffalo.scanner.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
@@ -42,7 +50,8 @@ fun ScanScreen(
     locationState: State<Location?>,
     manualLocationState: State<Pair<Double, Double>?>,
     onSetManualLocation: (lat: Double, lng: Double) -> Unit,
-    onClearManualLocation: () -> Unit
+    onClearManualLocation: () -> Unit,
+    scannerReady: Boolean
 ) {
     val listState = rememberLazyListState()
     val gpsLocation = locationState.value
@@ -137,32 +146,99 @@ fun ScanScreen(
             }
             if (scannedTags.isEmpty()) {
                 item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp, horizontal = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Nfc,
-                                contentDescription = null,
-                                modifier = Modifier.size(56.dp),
-                                tint = TextSecondary.copy(alpha = 0.6f)
-                            )
-                            Text(
-                                "Use device scan button",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                        }
-                    }
+                    ScannerReadinessCard(scannerReady = scannerReady)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ScannerReadinessCard(scannerReady: Boolean) {
+    val activeColor = if (scannerReady) Color(0xFF2E7D32) else Color(0xFFC62828)
+    val activeBg = if (scannerReady) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)
+    val statusText = if (scannerReady) "Scanner ready to scan" else "Scanner not ready"
+    val statusSubText = if (scannerReady) {
+        "Press the device scan button"
+    } else {
+        "Double-press the scan button to activate"
+    }
+    val radarTransition = rememberInfiniteTransition(label = "scannerRadar")
+    val sweepProgress by radarTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweepProgress"
+    )
+    val centerPulse by radarTransition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "centerPulse"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardBackground),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 22.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(126.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val waveA = sweepProgress
+                Box(
+                    modifier = Modifier
+                        .size((78f + (42f * waveA)).dp)
+                        .border(3.dp, activeColor.copy(alpha = (1f - waveA) * 0.60f), CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(78.dp)
+                        .border(2.dp, activeColor.copy(alpha = 0.55f), CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size((18f * centerPulse).dp)
+                        .background(activeColor.copy(alpha = 0.95f), CircleShape)
+                )
+            }
+
+            Text(
+                text = statusText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Surface(color = activeBg, shape = RoundedCornerShape(14.dp)) {
+                Text(
+                    text = if (scannerReady) "READY" else "NOT READY",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = activeColor
+                )
+            }
+            Text(
+                text = statusSubText,
+                fontSize = 13.sp,
+                color = TextSecondary
+            )
         }
     }
 }
