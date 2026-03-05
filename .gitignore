@@ -25,6 +25,7 @@ app/release/
 captures/
 proguard/
 *.hprof
+*.jks
 
 # Project specific
 AnimalRead.zip

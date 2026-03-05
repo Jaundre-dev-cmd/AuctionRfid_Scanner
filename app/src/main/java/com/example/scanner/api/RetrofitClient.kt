@@ -1,4 +1,4 @@
-package com.example.scanner.api
+package vet.buffalo.scanner.api
 
 import android.util.Log
 import okhttp3.Interceptor

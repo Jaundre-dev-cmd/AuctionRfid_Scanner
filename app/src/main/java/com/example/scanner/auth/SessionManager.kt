@@ -1,14 +1,15 @@
-package com.example.scanner.auth
+package vet.buffalo.scanner.auth
 
 import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
-import com.example.scanner.api.LoginRequest
-import com.example.scanner.api.LoginResponse
-import com.example.scanner.api.TokenHolder
-import com.example.scanner.api.UserProfile
-import com.example.scanner.api.authApi
-import com.example.scanner.api.toUserProfile
+import vet.buffalo.scanner.api.FirebaseOAuthRequest
+import vet.buffalo.scanner.api.LoginRequest
+import vet.buffalo.scanner.api.LoginResponse
+import vet.buffalo.scanner.api.TokenHolder
+import vet.buffalo.scanner.api.UserProfile
+import vet.buffalo.scanner.api.authApi
+import vet.buffalo.scanner.api.toUserProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
@@ -114,6 +115,54 @@ class SessionManager(context: Context) {
             Log.e("SessionManager", "fetchProfile failed", e)
             saveProfile(UserProfile(email = email))
             ProfileResult.Success(UserProfile(email = email))
+        }
+    }
+
+    /**
+     * Exchange Firebase ID token (from Google Sign-In) for app JWT via api.buffalo.vet/api/firebase-oauth.
+     * Call this after signing in with Firebase Auth using Google credential and getting the ID token.
+     */
+    suspend fun loginWithGoogle(firebaseIdToken: String, email: String?): LoginResult = withContext(Dispatchers.IO) {
+        if (firebaseIdToken.isBlank()) return@withContext LoginResult.Error("No ID token")
+        try {
+            val response = authApi.firebaseOAuth(FirebaseOAuthRequest(idToken = firebaseIdToken))
+            when (response.code()) {
+                200 -> {
+                    val body = response.body()
+                    val raw = body?.token?.takeIf { it.isNotBlank() }
+                        ?: body?.access_token?.takeIf { it.isNotBlank() }
+                        ?: body?.accessToken?.takeIf { it.isNotBlank() }
+                    if (!raw.isNullOrBlank()) {
+                        saveToken(normalizeBearerToken(raw))
+                        saveEmail(email?.trim() ?: "")
+                        body?.user?.toUserProfile()?.let { saveProfile(it) }
+                        return@withContext LoginResult.Success
+                    }
+                    LoginResult.Error("No token in response")
+                }
+                401 -> LoginResult.InvalidCredentials
+                500 -> LoginResult.Error("Server error. Please try again later.")
+                else -> LoginResult.Error("Login failed (${response.code()})")
+            }
+        } catch (e: HttpException) {
+            when (e.code()) {
+                401 -> LoginResult.InvalidCredentials
+                500 -> LoginResult.Error("Server error. Please try again later.")
+                else -> LoginResult.Error(e.message() ?: "Request failed")
+            }
+        } catch (e: UnknownHostException) {
+            LoginResult.Error("Cannot reach server. Check Wi‑Fi or try again later.")
+        } catch (e: SocketTimeoutException) {
+            LoginResult.Error("Request timed out. Try again.")
+        } catch (e: ConnectException) {
+            LoginResult.Error("Connection failed. Server may be unavailable.")
+        } catch (e: SSLException) {
+            LoginResult.Error("Secure connection failed: ${e.message ?: "SSL error"}")
+        } catch (e: IOException) {
+            val msg = e.message?.takeIf { it.isNotBlank() } ?: "Network error"
+            LoginResult.Error(msg)
+        } catch (e: Exception) {
+            LoginResult.Error(e.message ?: "Something went wrong")
         }
     }
 

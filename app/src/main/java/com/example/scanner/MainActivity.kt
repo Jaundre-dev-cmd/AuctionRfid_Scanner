@@ -1,8 +1,18 @@
-package com.example.scanner
+package vet.buffalo.scanner
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.location.Criteria
 import android.location.Location
 import android.location.LocationListener
@@ -26,36 +36,43 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MonitorWeight
-import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Vaccines
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
-import com.example.scanner.auth.SessionManager
-import com.example.scanner.screens.AnimalMovementScreen
-import com.example.scanner.screens.LoginScreen
-import com.example.scanner.screens.ProfileScreen
-import com.example.scanner.screens.ScanScreen
-import com.example.scanner.screens.WeightInScreen
-import com.example.scanner.ui.theme.Primary
-import com.example.scanner.ui.theme.ScannerTheme
+import vet.buffalo.scanner.auth.SessionManager
+import vet.buffalo.scanner.screens.AnimalMovementScreen
+import vet.buffalo.scanner.screens.LoginScreen
+import vet.buffalo.scanner.screens.ProfileScreen
+import vet.buffalo.scanner.screens.ScanScreen
+import vet.buffalo.scanner.screens.WeightInScreen
+import vet.buffalo.scanner.ui.theme.Primary
+import vet.buffalo.scanner.ui.theme.ScannerTheme
 import java.util.*
 
 private const val TAG_LOCATION = "ScannerLocation"
 private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
+
+private enum class AppSection { HOME, VACCINATION, WEIGHT_IN, MOVEMENT }
 
 data class ScannedTag(
     val id: String,
@@ -82,8 +99,13 @@ class MainActivity : ComponentActivity() {
     private var locationPollRunnable: Runnable? = null
     private val locationPollIntervalMs = 2000L
     private var locationPollCount = 0
-    /** Current tab index so we can restart location when returning from Settings (e.g. Scan = 0). */
-    var currentTabForLocation: Int = 0
+    /** Remember active section so location can restart after resume when needed. */
+    private var currentSectionForLocation: AppSection = AppSection.HOME
+
+    /** True when device has network connectivity (WiFi or mobile data). */
+    val isNetworkConnected = mutableStateOf(false)
+    private var connectivityReceiver: BroadcastReceiver? = null
+    private var connectivityCallback: ConnectivityManager.NetworkCallback? = null
 
     private var lastScanKeyTime = 0L
     private val doublePressWindowMs = 450L
@@ -107,6 +129,35 @@ class MainActivity : ComponentActivity() {
         }
 
         loadManualLocationFromPrefs()
+        updateNetworkState()
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            connectivityCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post { updateNetworkState() }
+                }
+                override fun onLost(network: Network) {
+                    mainHandler.post { updateNetworkState() }
+                }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    mainHandler.post { updateNetworkState() }
+                }
+            }
+            cm.registerDefaultNetworkCallback(connectivityCallback!!)
+        } else {
+            connectivityReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    updateNetworkState()
+                }
+            }
+            val filter = IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(connectivityReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(connectivityReceiver, filter)
+            }
+        }
         rfidSerial = RfidSerial(
             onTag = { addTag(it) },
             onError = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
@@ -118,17 +169,17 @@ class MainActivity : ComponentActivity() {
             ScannerTheme {
                 val context = LocalContext.current
                 val sessionManager = remember(context) { SessionManager(context.applicationContext) }
-                var selectedTab by remember { mutableStateOf(0) }
+                var selectedSection by remember { mutableStateOf(AppSection.HOME) }
                 var showLoginScreen by remember { mutableStateOf(false) }
                 val locationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     Log.d(TAG_LOCATION, "Permission result: ACCESS_FINE_LOCATION granted=$granted")
                 }
-                LaunchedEffect(selectedTab) {
-                    if (selectedTab == 0) {
+                LaunchedEffect(selectedSection) {
+                    if (selectedSection == AppSection.VACCINATION) {
                         val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        Log.d(TAG_LOCATION, "Scan tab visible: ACCESS_FINE_LOCATION=$hasLoc")
+                        Log.d(TAG_LOCATION, "Vaccination screen visible: ACCESS_FINE_LOCATION=$hasLoc")
                         if (!hasLoc) {
                             Log.d(TAG_LOCATION, "Requesting ACCESS_FINE_LOCATION...")
                             locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -140,41 +191,67 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Column instead of Scaffold so bottom nav is last and sits at true bottom.
                     Column(modifier = Modifier.fillMaxSize()) {
-                        Surface(
-                            color = Primary,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp, max = 56.dp)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                color = Color.White,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    "ANIMAL ID",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    color = Color.White
-                                )
-                                IconButton(
-                                    onClick = { showLoginScreen = true },
-                                    modifier = Modifier.size(40.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp, max = 56.dp)
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        Icons.Default.Person,
-                                        contentDescription = "User",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (selectedSection != AppSection.HOME) {
+                                            TextButton(
+                                                onClick = { selectedSection = AppSection.HOME },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("Home", color = Primary, fontWeight = FontWeight.SemiBold)
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
+                                        Text(
+                                            when (selectedSection) {
+                                                AppSection.HOME -> "Livestock Scanner"
+                                                AppSection.VACCINATION -> "Vaccination"
+                                                AppSection.WEIGHT_IN -> "Weight In"
+                                                AppSection.MOVEMENT -> "Animal Movement"
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 18.sp,
+                                            color = Primary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showLoginScreen = true },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Person,
+                                            contentDescription = "Profile",
+                                            tint = Color(0xFF424242),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
                             }
+                            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
                         }
-                        LaunchedEffect(selectedTab) {
+                        StatusBar(
+                            hasGps = latestLocation.value != null || manualLocation.value != null,
+                            hasSignal = isNetworkConnected.value,
+                            scanCount = scannedTags.size
+                        )
+                        LaunchedEffect(selectedSection) {
                             val activity = context as? MainActivity
-                            activity?.currentTabForLocation = selectedTab
-                            if (selectedTab == 0 && ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                            activity?.currentSectionForLocation = selectedSection
+                            if (selectedSection == AppSection.VACCINATION &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                            ) {
                                 activity?.startLocationUpdates()
                             } else {
                                 activity?.stopLocationUpdates()
@@ -185,8 +262,13 @@ class MainActivity : ComponentActivity() {
                                 .weight(1f)
                                 .fillMaxWidth()
                         ) {
-                            when (selectedTab) {
-                                0 -> ScanScreen(
+                            when (selectedSection) {
+                                AppSection.HOME -> HomeMenuScreen(
+                                    onOpenVaccination = { selectedSection = AppSection.VACCINATION },
+                                    onOpenWeightIn = { selectedSection = AppSection.WEIGHT_IN },
+                                    onOpenMovement = { selectedSection = AppSection.MOVEMENT }
+                                )
+                                AppSection.VACCINATION -> ScanScreen(
                                     scannedTags = scannedTags,
                                     onClearTags = { scannedTags.clear() },
                                     locationState = latestLocation,
@@ -200,30 +282,10 @@ class MainActivity : ComponentActivity() {
                                         saveManualLocationToPrefs()
                                     }
                                 )
-                                1 -> WeightInScreen()
-                                2 -> AnimalMovementScreen()
+                                AppSection.WEIGHT_IN -> WeightInScreen()
+                                AppSection.MOVEMENT -> AnimalMovementScreen()
                             }
                         }
-                        NavigationBar(modifier = Modifier.fillMaxWidth()) {
-                        NavigationBarItem(
-                            icon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
-                            label = { Text("Vaccination") },
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 }
-                        )
-                        NavigationBarItem(
-                            icon = { Icon(Icons.Default.MonitorWeight, contentDescription = null) },
-                            label = { Text("Weight In") },
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 }
-                        )
-                        NavigationBarItem(
-                            icon = { Icon(Icons.Default.DirectionsWalk, contentDescription = null) },
-                            label = { Text("Movement") },
-                            selected = selectedTab == 2,
-                            onClick = { selectedTab = 2 }
-                        )
-                    }
                     }
 
                     if (showLoginScreen) {
@@ -326,16 +388,64 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (currentTabForLocation == 0 && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+        updateNetworkState()
+        if (currentSectionForLocation == AppSection.VACCINATION &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ) {
             startLocationUpdates()
         }
     }
 
     override fun onDestroy() {
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.let { cm ->
+            connectivityCallback?.let { try { cm.unregisterNetworkCallback(it) } catch (_: Exception) { } }
+        }
+        connectivityCallback = null
+        connectivityReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
+        connectivityReceiver = null
         stopContinuousScan()
         stopLocationUpdates()
         rfidSerial.close()
         super.onDestroy()
+    }
+
+    private fun vibrateOnScan() {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator == null || !vibrator.hasVibrator()) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(150, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(150)
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun updateNetworkState() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val connected = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val network = cm.activeNetwork ?: run {
+                isNetworkConnected.value = false
+                return
+            }
+            val caps = cm.getNetworkCapabilities(network) ?: run {
+                isNetworkConnected.value = false
+                return
+            }
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } else {
+            @Suppress("DEPRECATION")
+            (cm.activeNetworkInfo?.isConnected == true)
+        }
+        isNetworkConnected.value = connected
     }
 
     private fun loadManualLocationFromPrefs() {
@@ -563,6 +673,8 @@ class MainActivity : ComponentActivity() {
         scannedTags.add(0, newTag)
         Toast.makeText(this, "Tag scanned: $t", Toast.LENGTH_SHORT).show()
 
+        vibrateOnScan()
+
         if (!hasPermission) return
         val locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         if (locationManager == null) {
@@ -629,6 +741,208 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG_LOCATION, "addTag: SecurityException", e)
         } catch (e: Exception) {
             Log.e(TAG_LOCATION, "addTag: unexpected error", e)
+        }
+    }
+}
+
+@Composable
+private fun HomeMenuScreen(
+    onOpenVaccination: () -> Unit,
+    onOpenWeightIn: () -> Unit,
+    onOpenMovement: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F5F5))
+            .padding(horizontal = 16.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Spacer to mimic wireframe top breathing room before cards.
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            HomeFunctionCard(
+                title = "Vaccination",
+                icon = Icons.Default.Vaccines,
+                onClick = onOpenVaccination,
+                modifier = Modifier.weight(1f)
+            )
+            HomeFunctionCard(
+                title = "Weight In",
+                icon = Icons.Default.MonitorWeight,
+                onClick = onOpenWeightIn,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            HomeFunctionCard(
+                title = "Movement",
+                icon = Icons.Default.LocalShipping,
+                onClick = onOpenMovement,
+                modifier = Modifier.weight(1f)
+            )
+            HomePlaceholderCard(modifier = Modifier.weight(1f))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            HomePlaceholderCard(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun HomeFunctionCard(
+    title: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.height(132.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Primary,
+                modifier = Modifier.size(36.dp)
+            )
+            Text(
+                text = title,
+                color = Primary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomePlaceholderCard(modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.height(120.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Spacer(modifier = Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun StatusBar(hasGps: Boolean, hasSignal: Boolean, scanCount: Int) {
+    val activeGreen = Color(0xFF2E7D32)
+    val activeGreenBg = Color(0xFFE8F5E9)
+    val countBlue = Primary
+    val countBlueBg = Color(0xFFE3F2FD)
+    val labelGray = Color(0xFF9E9E9E)
+    Surface(
+        color = Color.White,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusItem(
+                    icon = Icons.Default.LocationOn,
+                    iconTint = if (hasGps) activeGreen else labelGray,
+                    iconBg = if (hasGps) activeGreenBg else Color(0xFFF5F5F5),
+                    label = "GPS",
+                    value = if (hasGps) "ACTIVE" else "ACQUIRING",
+                    valueColor = if (hasGps) activeGreen else labelGray
+                )
+                Spacer(modifier = Modifier.width(20.dp))
+                StatusItem(
+                    icon = Icons.Default.Wifi,
+                    iconTint = if (hasSignal) activeGreen else labelGray,
+                    iconBg = if (hasSignal) activeGreenBg else Color(0xFFF5F5F5),
+                    label = "SIGNAL",
+                    value = if (hasSignal) "ONLINE" else "OFFLINE",
+                    valueColor = if (hasSignal) activeGreen else labelGray
+                )
+                Spacer(modifier = Modifier.width(20.dp))
+                StatusItem(
+                    iconContent = { Text("#", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = countBlue) },
+                    iconBg = countBlueBg,
+                    label = "COUNT",
+                    value = scanCount.toString(),
+                    valueColor = Color(0xFF212121)
+                )
+            }
+            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+        }
+    }
+}
+
+@Composable
+private fun StatusItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconContent: @Composable (() -> Unit)? = null,
+    iconTint: Color = Color.Unspecified,
+    iconBg: Color,
+    label: String,
+    value: String,
+    valueColor: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .background(iconBg, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (iconContent != null) {
+                iconContent()
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = iconTint
+                )
+            }
+        }
+        Column {
+            Text(
+                text = label,
+                fontSize = 8.sp,
+                color = Color(0xFF9E9E9E),
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = value,
+                fontSize = 11.sp,
+                color = valueColor,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

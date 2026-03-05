@@ -1,12 +1,12 @@
-package com.example.scanner.screens
+package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Nfc
@@ -29,8 +29,11 @@ import androidx.compose.ui.unit.sp
 import android.content.Intent
 import android.location.Location
 import android.provider.Settings
-import com.example.scanner.ScannedTag
-import com.example.scanner.ui.theme.*
+import vet.buffalo.scanner.ScannedTag
+import vet.buffalo.scanner.ui.theme.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ScanScreen(
@@ -55,32 +58,6 @@ fun ScanScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Surface)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .background(
-                        color = if (hasLocation) Color(0xFF2E7D32) else Color(0xFFC62828),
-                        shape = CircleShape
-                    )
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = when {
-                    gpsLocation != null -> "Location ready (GPS)"
-                    manual != null -> "Location ready (manual)"
-                    else -> "Acquiring location…"
-                },
-                fontSize = 13.sp,
-                color = if (hasLocation) TextSecondary else TextSecondary.copy(alpha = 0.9f)
-            )
-        }
         if (!hasLocation) {
             Column(
                 modifier = Modifier
@@ -88,31 +65,11 @@ fun ScanScreen(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    "No fix yet. Turn on Location and set to High accuracy.",
-                    fontSize = 11.sp,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
-                Text(
-                    "First GPS fix can take 1–2 minutes outdoors.",
-                    fontSize = 10.sp,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
                 TextButton(
-                    onClick = {
-                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                    }
+                    onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
                 ) {
                     Text("Open location settings", fontSize = 12.sp, color = Primary)
                 }
-                Text(
-                    "Or set a location manually if GPS never fixes:",
-                    fontSize = 10.sp,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-                )
                 TextButton(onClick = { showManualLocationDialog = true }) {
                     Text("Set location manually", fontSize = 12.sp, color = Primary)
                 }
@@ -125,17 +82,11 @@ fun ScanScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Text(
-                    "%.5f, %.5f".format(manual.first, manual.second),
-                    fontSize = 11.sp,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(end = 8.dp)
-                )
                 TextButton(
                     onClick = onClearManualLocation,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Text("Clear manual", fontSize = 11.sp, color = Primary)
+                    Text("Clear manual location", fontSize = 11.sp, color = Primary)
                 }
             }
         }
@@ -218,10 +169,23 @@ fun ScanScreen(
 
 private fun formatTagIdForDisplay(tagId: String): String {
     val digits = tagId.replace(" ", "").filter { it.isDigit() }
+    if (digits.length < 4) return digits.ifEmpty { tagId }
     return when {
-        digits.length >= 15 -> "${digits.take(3)} ${digits.drop(3)}"
-        digits.isNotEmpty() -> digits
-        else -> tagId
+        digits.length >= 12 -> "${digits.take(3)} ${digits.drop(3).take(6)} ${digits.drop(9)}"
+        digits.length >= 9 -> "${digits.take(3)} ${digits.drop(3).take(6)} ${digits.drop(9)}"
+        digits.length >= 6 -> "${digits.take(3)} ${digits.drop(3)}"
+        else -> "${digits.take(3)} ${digits.drop(3)}"
+    }
+}
+
+private fun formatScanTime(timestamp: Long): String {
+    val date = Date(timestamp)
+    val today = Date()
+    val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    return if (dayFormat.format(date) == dayFormat.format(today)) {
+        "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    } else {
+        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(date)
     }
 }
 
@@ -237,64 +201,87 @@ private fun NumberedTagRow(index: Int, tag: ScannedTag) {
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = CardBackground),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = RoundedCornerShape(10.dp)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp)
+                .padding(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    color = Primary.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "%04d".format(index),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "RFID ID",
+                        fontSize = 12.sp,
                         color = Primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = formatTagIdForDisplay(tag.tagId),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        letterSpacing = 0.5.sp
                     )
                 }
-                Text(
-                    text = formatTagIdForDisplay(tag.tagId),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary,
-                    letterSpacing = 0.5.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFFF0F0F0)
+                ) {
+                    Text(
+                        text = "EAR TAG",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
-            if (locationText != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.LocationOn,
+                        imageVector = Icons.Default.AccessTime,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(14.dp),
                         tint = TextSecondary
                     )
                     Text(
-                        text = locationText,
+                        text = formatScanTime(tag.timestamp),
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
                 }
-            } else {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Location unavailable",
-                    fontSize = 12.sp,
-                    color = TextSecondary.copy(alpha = 0.7f)
-                )
+                if (locationText != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = TextSecondary
+                        )
+                        Text(
+                            text = locationText,
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
             }
         }
     }

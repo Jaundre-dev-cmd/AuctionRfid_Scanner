@@ -1,4 +1,4 @@
-package com.example.scanner
+package vet.buffalo.scanner
 
 import org.junit.Test
 

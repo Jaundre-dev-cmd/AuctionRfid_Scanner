@@ -1,4 +1,4 @@
-package com.example.scanner.ui.theme
+package vet.buffalo.scanner.ui.theme
 
 import androidx.compose.ui.graphics.Color
 

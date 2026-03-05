@@ -1,4 +1,4 @@
-package com.example.scanner.api
+package vet.buffalo.scanner.api
 
 import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
@@ -35,9 +35,21 @@ data class UserProfile(
         .firstOrNull()?.takeIf { it.isNotBlank() } ?: "User"
 }
 
+/** Request body for POST firebase-oauth — send Firebase ID token to get app JWT. */
+data class FirebaseOAuthRequest(
+    @SerializedName("id_token") val idToken: String
+)
+
 interface AuthApi {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): Response<LoginResponse>
+
+    /**
+     * Exchange Firebase ID token (from Google Sign-In) for app JWT.
+     * POST https://api.buffalo.vet/api/firebase-oauth
+     */
+    @POST("firebase-oauth")
+    suspend fun firebaseOAuth(@Body body: FirebaseOAuthRequest): Response<LoginResponse>
 
     /** Get current user from token (no email needed). */
     @GET("auth/me")

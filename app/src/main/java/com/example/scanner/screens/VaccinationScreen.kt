@@ -1,4 +1,4 @@
-package com.example.scanner.screens
+package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -13,10 +13,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.scanner.ui.theme.Surface
-import com.example.scanner.ui.theme.TextPrimary
-import com.example.scanner.ui.theme.TextSecondary
-import com.example.scanner.ui.theme.Primary
+import vet.buffalo.scanner.ui.theme.Surface
+import vet.buffalo.scanner.ui.theme.TextPrimary
+import vet.buffalo.scanner.ui.theme.TextSecondary
+import vet.buffalo.scanner.ui.theme.Primary
 
 @Composable
 fun VaccinationScreen() {

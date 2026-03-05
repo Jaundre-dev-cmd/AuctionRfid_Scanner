@@ -1,4 +1,4 @@
-package com.example.scanner
+package vet.buffalo.scanner
 
 import android.os.Handler
 import android.os.Looper

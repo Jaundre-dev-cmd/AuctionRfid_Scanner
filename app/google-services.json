@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "1074379356920",
+    "project_id": "the-buffalo-company",
+    "storage_bucket": "the-buffalo-company.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1074379356920:android:1492fc8a2134450efa990d",
+        "android_client_info": {
+          "package_name": "vet.buffalo.scanner"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1074379356920-ormfibpis0ajlsrmaod5fgt83l8fuebg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "vet.buffalo.scanner",
+            "certificate_hash": "64477be8045819856b95b4f4996c33360fd2d5a6"
+          }
+        },
+        {
+          "client_id": "1074379356920-u7c3ve7aot9sir7n34bfv0om02eovfjo.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCBo3uOMELHOYm91JpgQ4Mua26O2OhBApk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1074379356920-rlvjl3gdn3enp29f6giuoucee96lt0il.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,4 +1,4 @@
-package com.example.scanner.screens
+package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,13 +16,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.scanner.api.UserProfile
-import com.example.scanner.auth.SessionManager
-import com.example.scanner.ui.theme.LoginAccent
-import com.example.scanner.ui.theme.LoginBackground
-import com.example.scanner.ui.theme.LoginInputBg
-import com.example.scanner.ui.theme.LoginTextPrimary
-import com.example.scanner.ui.theme.LoginTextSecondary
+import vet.buffalo.scanner.api.UserProfile
+import vet.buffalo.scanner.auth.SessionManager
+import vet.buffalo.scanner.ui.theme.LoginAccent
+import vet.buffalo.scanner.ui.theme.LoginBackground
+import vet.buffalo.scanner.ui.theme.LoginInputBg
+import vet.buffalo.scanner.ui.theme.LoginTextPrimary
+import vet.buffalo.scanner.ui.theme.LoginTextSecondary
 
 @Composable
 fun ProfileScreen(

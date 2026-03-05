@@ -1,8 +1,13 @@
-package com.example.scanner.screens
+package vet.buffalo.scanner.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,9 +40,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.scanner.R
-import com.example.scanner.auth.SessionManager
-import com.example.scanner.ui.theme.*
+import vet.buffalo.scanner.R
+import vet.buffalo.scanner.auth.SessionManager
+import vet.buffalo.scanner.auth.getFirebaseIdTokenFromResult
+import vet.buffalo.scanner.auth.getGoogleSignInIntent
+import vet.buffalo.scanner.auth.getGoogleWebClientId
+import vet.buffalo.scanner.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +53,12 @@ import java.io.File
 import java.io.FileOutputStream
 
 private const val LOGO_PDF_ASSET = "logo_buffalo_analytics.pdf"
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /** Renders the first page of the PDF from assets to a Bitmap, or null on failure. */
 private suspend fun loadLogoBitmapFromAsset(context: android.content.Context): Bitmap? = withContext(Dispatchers.IO) {
@@ -89,7 +103,35 @@ fun LoginScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
     val context = LocalContext.current
+    val activity = context.findActivity()
     val scope = rememberCoroutineScope()
+
+    val googleSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) {
+            isLoading = false
+            errorMessage = "Google sign-in was canceled or failed. If this keeps happening, recheck SHA-1 in Firebase."
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            isLoading = true
+            errorMessage = null
+            val tokenResult = activity?.let { getFirebaseIdTokenFromResult(it, result.data) }
+            if (tokenResult != null && tokenResult.isSuccess) {
+                val (firebaseIdToken, userEmail) = tokenResult.getOrThrow()
+                when (val loginResult = sessionManager.loginWithGoogle(firebaseIdToken, userEmail)) {
+                    is SessionManager.LoginResult.Success -> onDismiss()
+                    is SessionManager.LoginResult.InvalidCredentials -> errorMessage = "This Google account is not allowed"
+                    is SessionManager.LoginResult.Error -> errorMessage = loginResult.message
+                }
+            } else {
+                val msg = tokenResult?.exceptionOrNull()?.message ?: "Google sign-in failed"
+                errorMessage = msg
+            }
+            isLoading = false
+        }
+    }
     val logoBitmap = remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
         loadLogoBitmapFromAsset(context)?.asImageBitmap()?.let { logoBitmap.value = it }
@@ -348,6 +390,52 @@ fun LoginScreen(
                             letterSpacing = 1.2.sp
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Continue with Google — uses Firebase Auth + api.buffalo.vet/api/firebase-oauth
+                OutlinedButton(
+                    onClick = {
+                        val webClientId = getGoogleWebClientId(context)
+                        if (webClientId.isBlank()) {
+                            errorMessage = "Google Sign-In is not configured. Add app/google-services.json for vet.buffalo.scanner, then rebuild."
+                            return@OutlinedButton
+                        }
+                if (activity == null) {
+                    errorMessage = "Cannot start Google sign-in from this screen context."
+                    return@OutlinedButton
+                }
+                        val intent = activity?.let { getGoogleSignInIntent(it) }
+                        if (intent != null) {
+                            errorMessage = null
+                            googleSignInLauncher.launch(intent)
+                        } else {
+                            errorMessage = "Google Sign-In not available. Check FIREBASE_SETUP.md."
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = LoginTextPrimary,
+                        containerColor = LoginGoogleButtonBg
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LoginDivider)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_google_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        "Continue with Google",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))

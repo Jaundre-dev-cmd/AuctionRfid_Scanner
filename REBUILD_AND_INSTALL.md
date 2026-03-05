@@ -6,7 +6,7 @@ Do this so the device runs the new version:
 
 1. **Uninstall the old app from the device**
    - Settings → Apps → Scanner (or Ear Tag Scanner) → Uninstall  
-   - Or: `adb uninstall com.example.scanner`
+   - Or: `adb uninstall vet.buffalo.scanner`
 
 2. **Clean and build**
    - Android Studio: **Build → Clean Project**, then **Build → Rebuild Project**  
