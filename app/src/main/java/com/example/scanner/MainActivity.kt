@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import vet.buffalo.scanner.auth.SessionManager
+import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.screens.AnimalMovementScreen
 import vet.buffalo.scanner.screens.LoginScreen
 import vet.buffalo.scanner.screens.ProfileScreen
@@ -101,6 +102,7 @@ data class ScannedTag(
 class MainActivity : ComponentActivity() {
 
     private val scannedTags = mutableStateListOf<ScannedTag>()
+    private lateinit var scanDb: ScanDatabaseHelper
     private val serialStatusState = mutableStateOf("Opening serial…")
     private val continuousScanState = mutableStateOf(false)
     private lateinit var rfidSerial: RfidSerial
@@ -122,7 +124,19 @@ class MainActivity : ComponentActivity() {
     private var connectivityReceiver: BroadcastReceiver? = null
     private var connectivityCallback: ConnectivityManager.NetworkCallback? = null
 
+    /** Vendor scanner broadcast receiver – registered in onCreate so scans work as soon as app opens. */
+    private var scanBroadcastReceiver: BroadcastReceiver? = null
+
     private var lastScanKeyTime = 0L
+    private val scannerTriggerKeyCodes = setOf(
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_BUTTON_R1,
+        KeyEvent.KEYCODE_F4,
+        KeyEvent.KEYCODE_F5,
+        KeyEvent.KEYCODE_VOLUME_DOWN
+    )
     private val doublePressWindowMs = 450L
     private val continuousScanIntervalMs = 900L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -173,12 +187,28 @@ class MainActivity : ComponentActivity() {
                 registerReceiver(connectivityReceiver, filter)
             }
         }
+        scanDb = ScanDatabaseHelper(this)
+        scannedTags.addAll(scanDb.getAllScansNewestFirst())
+
         rfidSerial = RfidSerial(
             onTag = { addTag(it) },
             onError = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
             onStatus = { serialStatusState.value = it }
         )
         rfidSerial.open()
+
+        // Register for vendor scanner broadcasts immediately so scanning works from this app.
+        scanBroadcastReceiver = ScannerHelper.createScanReceiver { tag -> addTag(tag) }
+        val scanFilter = ScannerHelper.createScannerIntentFilter()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(scanBroadcastReceiver, scanFilter, Context.RECEIVER_EXPORTED)
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(scanBroadcastReceiver, scanFilter, ContextCompat.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(scanBroadcastReceiver, scanFilter)
+        }
+        Log.d("EarTagScanner", "Scanner broadcast receiver registered")
 
         setContent {
             ScannerTheme {
@@ -201,8 +231,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                ScannerEffect(onScanReceived = { addTag(it) })
-
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Column instead of Scaffold so bottom nav is last and sits at true bottom.
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -278,12 +306,14 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(selectedSection) {
                             val activity = context as? MainActivity
                             activity?.currentSectionForLocation = selectedSection
-                            if (selectedSection == AppSection.VACCINATION &&
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                            ) {
-                                activity?.startLocationUpdates()
+                            if (selectedSection == AppSection.VACCINATION) {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                                    activity?.startLocationUpdates()
+                                }
+                                activity?.startContinuousScan()
                             } else {
                                 activity?.stopLocationUpdates()
+                                activity?.stopContinuousScan()
                             }
                         }
                         Box(
@@ -300,6 +330,10 @@ class MainActivity : ComponentActivity() {
                                 AppSection.VACCINATION -> ScanScreen(
                                     scannedTags = scannedTags,
                                     onClearTags = { scannedTags.clear() },
+                                    onSaveScan = {
+                                        scanDb.saveAllScans(scannedTags.toList())
+                                        Toast.makeText(this@MainActivity, "Scans saved", Toast.LENGTH_SHORT).show()
+                                    },
                                     locationState = latestLocation,
                                     manualLocationState = manualLocation,
                                     onSetManualLocation = { lat, lng ->
@@ -342,7 +376,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return super.onKeyDown(keyCode, event)
+        if (keyCode !in scannerTriggerKeyCodes) return super.onKeyDown(keyCode, event)
         if ((event?.repeatCount ?: 0) != 0) return true
 
         val now = System.currentTimeMillis()
@@ -386,7 +420,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true
+        if (keyCode in scannerTriggerKeyCodes) return true
         return super.onKeyUp(keyCode, event)
     }
 
@@ -417,15 +451,17 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         stopLocationUpdates()
+        stopContinuousScan()
     }
 
     override fun onResume() {
         super.onResume()
         updateNetworkState()
-        if (currentSectionForLocation == AppSection.VACCINATION &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        ) {
-            startLocationUpdates()
+        if (currentSectionForLocation == AppSection.VACCINATION) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                startLocationUpdates()
+            }
+            startContinuousScan()
         }
     }
 
@@ -436,6 +472,8 @@ class MainActivity : ComponentActivity() {
         connectivityCallback = null
         connectivityReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
         connectivityReceiver = null
+        scanBroadcastReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
+        scanBroadcastReceiver = null
         stopContinuousScan()
         stopLocationUpdates()
         rfidSerial.close()

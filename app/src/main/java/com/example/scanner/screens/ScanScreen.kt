@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +48,7 @@ import java.util.Locale
 fun ScanScreen(
     scannedTags: SnapshotStateList<ScannedTag>,
     onClearTags: () -> Unit,
+    onSaveScan: () -> Unit,
     locationState: State<Location?>,
     manualLocationState: State<Pair<Double, Double>?>,
     onSetManualLocation: (lat: Double, lng: Double) -> Unit,
@@ -110,30 +112,12 @@ fun ScanScreen(
             }
         )
     }
-        if (scannedTags.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                FilledTonalButton(
-                    onClick = onClearTags,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = CardBackground,
-                        contentColor = TextPrimary
-                    )
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Clear all", fontSize = 14.sp)
-                }
-            }
-        }
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -147,6 +131,48 @@ fun ScanScreen(
             if (scannedTags.isEmpty()) {
                 item {
                     ScannerReadinessCard(scannerReady = scannerReady)
+                }
+            }
+        }
+
+        HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color.White,
+            shadowElevation = 8.dp
+        ) {
+            val bottomBarShape = RoundedCornerShape(6.dp)
+            val bottomBarHeight = 48.dp
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onClearTags,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(bottomBarHeight),
+                    shape = bottomBarShape,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+                Button(
+                    onClick = onSaveScan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(bottomBarHeight),
+                    shape = bottomBarShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Save scan", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

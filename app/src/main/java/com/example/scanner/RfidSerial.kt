@@ -34,9 +34,22 @@ fun parseTagFromSerialData(rec: ByteArray, size: Int): String? {
     }
 }
 
+/** Common serial port paths used by RFID readers (AnimalRead and similar). Try these so our app can init hardware without opening AnimalRead first. */
+private val SERIAL_PORT_CANDIDATES = listOf(
+    "/dev/ttyMT0",   // MediaTek
+    "/dev/ttyMT1",
+    "/dev/ttyS1",
+    "/dev/ttyS2",
+    "/dev/ttyS3",
+    "/dev/ttyAMA0",  // Allwinner
+    "/dev/ttyO0",    // OMAP
+    "/dev/ttyHSL0",  // Qualcomm
+    "/dev/ttyHS0"
+)
+
 /**
- * Holds SerialHelper, opens /dev/ttyMT0 @ 115200, sends Beep+Read on trigger,
- * parses response and calls onTag on main thread.
+ * Holds SerialHelper, opens serial port (tries multiple paths like AnimalRead uses),
+ * sends Beep+Read on trigger and a wake command at open so the reader works without opening AnimalRead first.
  */
 class RfidSerial(
     private val onTag: (String) -> Unit,
@@ -53,27 +66,40 @@ class RfidSerial(
 
     fun open() {
         if (helper != null) return
-        try {
-            val h = SerialHelper().apply {
-                setPort(portPath)
-                setBaudRate(baudRate)
-                setOnDataReceivedListener { bean ->
-                    val tag = parseTagFromSerialData(bean.rec, bean.size)
-                    if (!tag.isNullOrBlank()) {
-                        mainHandler.post { onTag(tag.trim()) }
+        val portsToTry = listOf(portPath) + SERIAL_PORT_CANDIDATES.filter { it != portPath }.distinct()
+        for (path in portsToTry) {
+            try {
+                val h = SerialHelper().apply {
+                    setPort(path)
+                    setBaudRate(baudRate)
+                    setOnDataReceivedListener { bean ->
+                        val tag = parseTagFromSerialData(bean.rec, bean.size)
+                        if (!tag.isNullOrBlank()) {
+                            mainHandler.post { onTag(tag.trim()) }
+                        }
                     }
                 }
+                h.openComPort()
+                helper = h
+                portPath = path
+                mainHandler.post { onStatus("Serial open: $portPath") }
+                // Wake the reader with one Beep+Read so it initializes (avoids needing AnimalRead.apk opened first).
+                mainHandler.postDelayed({
+                    try {
+                        helper?.sendBeepThenRead()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Wake send failed", e)
+                    }
+                }, 300)
+                return
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to open $path: ${e.message}")
             }
-            h.openComPort()
-            helper = h
-            mainHandler.post { onStatus("Serial open: $portPath") }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Serial open failed", e)
-            val msg = "Serial failed: ${e.message} (Android 5.1: need root or system app for /dev/ttyMT0?)"
-            mainHandler.post {
-                onStatus(msg)
-                onError(msg)
-            }
+        }
+        Log.e(TAG, "Serial open failed on all ports: $portsToTry")
+        mainHandler.post {
+            onStatus("Serial failed: no port opened (tried ${portsToTry.size} paths)")
+            onError("Could not open RFID port. Try granting the app the same permissions as AnimalRead.")
         }
     }
 

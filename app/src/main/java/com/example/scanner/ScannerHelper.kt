@@ -16,12 +16,43 @@ private const val TAG = "EarTagScanner"
 object ScannerConfig {
     const val SCANNER_ACTION = "scan.rcv.message"
     const val SCANNER_DATA_KEY = "barcodeData"
-    // Common alternatives on Android 5.1 / vendor scanners
+
+    /** All known vendor broadcast actions so the app receives scans from any supported device. */
     val SCANNER_ACTIONS = listOf(
         SCANNER_ACTION,
         "android.intent.ACTION_DECODE_DATA",
         "com.scanner.broadcast",
-        "com.android.server.scannerservice.broadcast"
+        "com.android.server.scannerservice.broadcast",
+        "com.symbol.datawedge.api.RESULT_ACTION",
+        "com.symbol.datawedge.api.RESULT_ACTION_INTENT",
+        "com.zebra.datawedge.api.RESULT_ACTION",
+        "com.honeywell.scan.broadcast",
+        "com.honeywell.decode.intent.ACTION",
+        "com.newland.scanservice.broadcast",
+        "com.scan.broadcast",
+        "com.zk.scanner.broadcast",
+        "com.urovo.scanner.broadcast",
+        "com.sunmi.scanner.ACTION_DATA_CODE_RECEIVED",
+        "com.datalogic.action.SCAN_RESULT",
+        "com.animalread.scan",
+        "com.animalread.RESULT",
+        "com.rfid.scan.result"
+    ).distinct()
+
+    /** All known intent extra keys for scanned data (vendor-specific). */
+    val SCANNER_DATA_KEYS = listOf(
+        SCANNER_DATA_KEY,
+        "data",
+        "value",
+        "barcode",
+        "barcode_string",
+        "com.symbol.datawedge.data_string",
+        "scanner_result",
+        "scan_result",
+        "decode_data",
+        "ScanResult",
+        "SCAN_BARCODE1",
+        "EXTRA_BARCODE_STRING"
     )
 }
 
@@ -31,22 +62,26 @@ object ScannerHelper {
         return object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 Log.d(TAG, "Broadcast received: action=${intent?.action}")
-                intent?.let { scanIntent ->
-                    var scannedData = scanIntent.getStringExtra(ScannerConfig.SCANNER_DATA_KEY)
-                    if (scannedData.isNullOrEmpty()) {
-                        scannedData = scanIntent.getStringExtra("data")
-                            ?: scanIntent.getStringExtra("value")
-                            ?: scanIntent.getStringExtra("barcode")
-                    }
-                    if (scannedData.isNullOrEmpty()) {
-                        Log.w(TAG, "Received empty or null scan data")
-                        return
-                    }
-
-                    val trimmed = scannedData.trim()
-                    Log.d(TAG, "Scanned: $trimmed")
-                    onScanReceived(trimmed)
+                intent ?: return
+                var scannedData: String? = null
+                for (key in ScannerConfig.SCANNER_DATA_KEYS) {
+                    scannedData = intent.getStringExtra(key)
+                    if (!scannedData.isNullOrBlank()) break
                 }
+                if (scannedData.isNullOrBlank()) {
+                    @Suppress("UNCHECKED_CAST", "DEPRECATION")
+                    val list = intent.getSerializableExtra("com.symbol.datawedge.decode_data") as? ArrayList<ByteArray>
+                    if (!list.isNullOrEmpty() && list[0].isNotEmpty()) {
+                        scannedData = String(list[0], Charsets.UTF_8)
+                    }
+                }
+                if (scannedData.isNullOrBlank()) {
+                    Log.w(TAG, "Received empty scan data (extras: ${intent.extras?.keySet()})")
+                    return
+                }
+                val trimmed = scannedData.trim()
+                Log.d(TAG, "Scanned: $trimmed")
+                onScanReceived(trimmed)
             }
         }
     }
