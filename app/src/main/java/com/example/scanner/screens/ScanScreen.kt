@@ -1,13 +1,6 @@
 package vet.buffalo.scanner.screens
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -19,6 +12,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +47,8 @@ fun ScanScreen(
     manualLocationState: State<Pair<Double, Double>?>,
     onSetManualLocation: (lat: Double, lng: Double) -> Unit,
     onClearManualLocation: () -> Unit,
-    scannerReady: Boolean
+    scannerReady: Boolean,
+    onTriggerScan: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val gpsLocation = locationState.value
@@ -76,11 +71,6 @@ fun ScanScreen(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                TextButton(
-                    onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-                ) {
-                    Text("Open location settings", fontSize = 12.sp, color = Primary)
-                }
                 TextButton(onClick = { showManualLocationDialog = true }) {
                     Text("Set location manually", fontSize = 12.sp, color = Primary)
                 }
@@ -143,36 +133,53 @@ fun ScanScreen(
         ) {
             val bottomBarShape = RoundedCornerShape(6.dp)
             val bottomBarHeight = 48.dp
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = onClearTags,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(bottomBarHeight),
-                    shape = bottomBarShape,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
                 Button(
-                    onClick = onSaveScan,
+                    onClick = onTriggerScan,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(bottomBarHeight),
+                        .fillMaxWidth()
+                        .height(54.dp),
                     shape = bottomBarShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0))
                 ) {
-                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Save scan", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Scan", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onClearTags,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(bottomBarHeight),
+                        shape = bottomBarShape,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Button(
+                        onClick = onSaveScan,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(bottomBarHeight),
+                        shape = bottomBarShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Save scan", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -189,26 +196,6 @@ private fun ScannerReadinessCard(scannerReady: Boolean) {
     } else {
         "Double-press the scan button to activate"
     }
-    val radarTransition = rememberInfiniteTransition(label = "scannerRadar")
-    val sweepProgress by radarTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sweepProgress"
-    )
-    val centerPulse by radarTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "centerPulse"
-    )
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -224,23 +211,14 @@ private fun ScannerReadinessCard(scannerReady: Boolean) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
-                modifier = Modifier.size(126.dp),
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(activeColor.copy(alpha = 0.12f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                val waveA = sweepProgress
                 Box(
                     modifier = Modifier
-                        .size((78f + (42f * waveA)).dp)
-                        .border(3.dp, activeColor.copy(alpha = (1f - waveA) * 0.60f), CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .border(2.dp, activeColor.copy(alpha = 0.55f), CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size((18f * centerPulse).dp)
+                        .size(36.dp)
                         .background(activeColor.copy(alpha = 0.95f), CircleShape)
                 )
             }

@@ -5,6 +5,7 @@ import android.os.Looper
 import android.util.Log
 import android_serialport_api.ComBean
 import android_serialport_api.SerialHelper
+import java.io.File
 import java.io.IOException
 
 private const val TAG = "RfidSerial"
@@ -23,12 +24,22 @@ fun parseTagFromSerialData(rec: ByteArray, size: Int): String? {
         if (last > 0 && (rec[last].toInt() and 0xFF) == 0x8F) {
             val payloadLen = last - 3
             if (payloadLen > 0) {
-                return String(rec, 3, payloadLen, Charsets.US_ASCII)
+                val raw = String(rec, 3, payloadLen, Charsets.US_ASCII)
+                // Strip null bytes, then trim any leading/trailing non-alphanumeric
+                // characters (e.g. 0x00 padding at start, 0x40 '@' checksum at end)
+                val cleaned = raw
+                    .replace("\u0000", "")
+                    .trim { !it.isLetterOrDigit() && it != ' ' }
+                return cleaned.ifBlank { null }
             }
         }
     }
     return try {
-        String(rec, 0, size, Charsets.UTF_8).takeIf { it.isNotBlank() }
+        val raw = String(rec, 0, size, Charsets.UTF_8)
+        val cleaned = raw
+            .replace("\u0000", "")
+            .trim { !it.isLetterOrDigit() && it != ' ' }
+        cleaned.ifBlank { null }
     } catch (e: Exception) {
         null
     }
@@ -66,6 +77,31 @@ class RfidSerial(
 
     fun open() {
         if (helper != null) return
+
+        // Power on the RFID module via MediaTek PMIC control files.
+        // All three files are rwxrwxrwx (world-writable) so no root is needed.
+        // custom_power_control = 1 → supplies power to the RFID module electronics.
+        // custom_led_red       = 1 → enables the RF field (the actual "scan" mode).
+        // Without both set, the hardware ignores all serial commands completely.
+        // AnimalRead (the OEM app) sets these on its startup; we mirror that here
+        // so the scanner works from a cold boot without needing AnimalRead to run first.
+        val pmicBase = "/sys/bus/platform/drivers/mt-pmic/mt-pmic"
+        for ((fileName, value) in listOf("custom_power_control" to "1", "custom_led_red" to "1")) {
+            val f = File("$pmicBase/$fileName")
+            try {
+                if (f.exists()) {
+                    f.writeText(value)
+                    Log.d(TAG, "RFID PMIC $fileName set to $value")
+                } else {
+                    Log.w(TAG, "RFID PMIC $fileName not found")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to write RFID PMIC $fileName: ${e.message}")
+            }
+        }
+        // Brief delay to let the RF field stabilize after power-on.
+        try { Thread.sleep(300) } catch (_: InterruptedException) { }
+
         val portsToTry = listOf(portPath) + SERIAL_PORT_CANDIDATES.filter { it != portPath }.distinct()
         for (path in portsToTry) {
             try {
@@ -83,14 +119,26 @@ class RfidSerial(
                 helper = h
                 portPath = path
                 mainHandler.post { onStatus("Serial open: $portPath") }
-                // Wake the reader with one Beep+Read so it initializes (avoids needing AnimalRead.apk opened first).
+                // Attempt 1 — send power-on init immediately, then Beep+Read.
+                // This mirrors what AnimalRead does on startup so hardware wakes up
+                // without needing AnimalRead to run first.
                 mainHandler.postDelayed({
-                    try {
-                        helper?.sendBeepThenRead()
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Wake send failed", e)
+                    try { helper?.sendInit() } catch (e: Exception) {
+                        Log.w(TAG, "Init attempt 1 failed", e)
                     }
                 }, 300)
+                // Attempt 2 — retry after 2 s in case hardware was slow to wake.
+                mainHandler.postDelayed({
+                    try { helper?.sendInit() } catch (e: Exception) {
+                        Log.w(TAG, "Init attempt 2 failed", e)
+                    }
+                }, 2000)
+                // Attempt 3 — final retry after 5 s for very slow hardware boot.
+                mainHandler.postDelayed({
+                    try { helper?.sendInit() } catch (e: Exception) {
+                        Log.w(TAG, "Init attempt 3 failed", e)
+                    }
+                }, 5000)
                 return
             } catch (e: Throwable) {
                 Log.w(TAG, "Failed to open $path: ${e.message}")

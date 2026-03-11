@@ -49,6 +49,21 @@ class SerialHelper {
     fun send(data: ByteArray) {
         mSerialPort?.getOutputStream()?.write(data)
         mSerialPort?.getOutputStream()?.flush()
+        Log.d(TAG, "Sent ${data.size}B: ${MyFunc.ByteArrayToHexString(data, data.size)}")
+    }
+
+    /**
+     * Sends the hardware "open/power-on" sequence — equivalent to what AnimalRead sends
+     * on startup to wake the RFID module from sleep. Follows it with a Beep+Read so the
+     * reader is fully active. Call this on app start so we don't need AnimalRead.
+     */
+    @Throws(IOException::class)
+    fun sendInit() {
+        send(OPEN_CMD)
+        try { Thread.sleep(150) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+        send(BEEP_CMD)
+        try { Thread.sleep(100) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+        send(READ_CMD)
     }
 
     /** AnimalRead Beep command then Read command (once per scan). */
@@ -82,6 +97,14 @@ class SerialHelper {
     }
 
     companion object {
+        /**
+         * Open/Init: FE 01 00 00 00 01 8F
+         * Device=01 (RFID), Cmd=00 (power-on/open), checksum=01+00=01.
+         * AnimalRead sends this on startup to wake the RFID module from sleep.
+         */
+        private val OPEN_CMD = byteArrayOf(
+            0xFE.toByte(), 0x01, 0x00, 0x00, 0x00, 0x01, 0x8F.toByte()
+        )
         /** Beep: FE 04 02 00 00 06 8F */
         private val BEEP_CMD = byteArrayOf(
             0xFE.toByte(), 0x04, 0x02, 0x00, 0x00, 0x06, 0x8F.toByte()

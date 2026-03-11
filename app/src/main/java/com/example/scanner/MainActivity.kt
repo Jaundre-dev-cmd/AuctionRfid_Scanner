@@ -445,7 +445,8 @@ class MainActivity : ComponentActivity() {
                                     scannerReady = isScannerArmedAndReady(
                                         status = serialStatusState.value,
                                         isArmed = continuousScanState.value
-                                    )
+                                    ),
+                                    onTriggerScan = { rfidSerial.triggerScan() }
                                 )
                                 AppSection.WEIGHT_IN -> WeightInScreen()
                                 AppSection.MOVEMENT -> AnimalMovementScreen()
@@ -524,21 +525,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode !in scannerTriggerKeyCodes) return super.onKeyDown(keyCode, event)
-        if ((event?.repeatCount ?: 0) != 0) return true
-
-        val now = System.currentTimeMillis()
-        val isDoublePress = (now - lastScanKeyTime) < doublePressWindowMs
-        lastScanKeyTime = now
-
-        if (isDoublePress) {
-            toggleContinuousScan()
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Intercept scan button BEFORE Compose sees it — Compose consumes DPAD_DOWN for
+        // list scrolling inside onKeyDown, so we must grab it here at dispatch time.
+        if (event.keyCode in scannerTriggerKeyCodes) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val now = System.currentTimeMillis()
+                val isDoublePress = (now - lastScanKeyTime) < doublePressWindowMs
+                lastScanKeyTime = now
+                Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} isDoublePress=$isDoublePress")
+                if (isDoublePress) {
+                    toggleContinuousScan()
+                } else if (!continuousScanState.value) {
+                    rfidSerial.triggerScan()
+                }
+            }
             return true
         }
-        if (continuousScanState.value) return true
-        rfidSerial.triggerScan()
-        return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode in scannerTriggerKeyCodes) return true
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun toggleContinuousScan() {
