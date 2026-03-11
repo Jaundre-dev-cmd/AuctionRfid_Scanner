@@ -40,6 +40,35 @@ data class FirebaseOAuthRequest(
     @SerializedName("id_token") val idToken: String
 )
 
+/** Response from GET /scanner-version/get-last-version */
+data class ScannerVersionFile(
+    @SerializedName("file_id") val fileId: Long? = null,
+    @SerializedName("file_type") val fileType: String? = null,
+    @SerializedName("file_name") val fileName: String? = null,
+    @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("updated_at") val updatedAt: String? = null
+)
+
+data class ScannerVersionData(
+    val id: Long? = null,
+    @SerializedName("scanner_version") val scannerVersion: String? = null,
+    @SerializedName("is_active") val isActive: Int? = null,
+    @SerializedName("file_id") val fileId: Long? = null,
+    val file: ScannerVersionFile? = null,
+    @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("updated_at") val updatedAt: String? = null
+)
+
+/** Wrapper matching the actual API envelope: { "data": {...}, "message": "...", "status": 200 } */
+data class ScannerVersionResponse(
+    val data: ScannerVersionData? = null,
+    val message: String? = null,
+    val status: Int? = null
+) {
+    val scannerVersion: String? get() = data?.scannerVersion
+    val file: ScannerVersionFile? get() = data?.file
+}
+
 interface AuthApi {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): Response<LoginResponse>
@@ -58,6 +87,10 @@ interface AuthApi {
     /** GET https://api.buffalo.vet/api/users/by-email?email=... */
     @GET("users/by-email")
     suspend fun getUserByEmail(@Query("email") email: String): Response<JsonObject>
+
+    /** GET https://api.buffalo.vet/api/scanner-version/get-last-version */
+    @GET("scanner-version/get-last-version")
+    suspend fun getLastScannerVersion(): Response<ScannerVersionResponse>
 }
 
 /** Try to get string from JSON object with any of the given keys (e.g. "name", "userName"). */

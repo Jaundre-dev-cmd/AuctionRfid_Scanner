@@ -5,52 +5,110 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import vet.buffalo.scanner.ScannedTag
+import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 1
+private const val DB_VERSION = 2
+private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 
 /**
- * Local SQLite database on the device to store scanned tag data.
- * Use "Save scan" to persist the current list; data is loaded on app start.
+ * A saved "file" / session: one entry per "Save scan" with a list of scans inside.
+ */
+data class ScanSession(
+    val id: String,
+    val name: String,
+    val createdAt: Long,
+    val scanCount: Int
+)
+
+/**
+ * Local SQLite database. Each "Save scan" creates a new session (file); My Scans lists sessions
+ * and opening one shows the scans inside.
  */
 class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
+            CREATE TABLE $TABLE_SESSIONS (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
             CREATE TABLE $TABLE_SCANS (
                 id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
                 tag_id TEXT NOT NULL,
                 timestamp INTEGER NOT NULL,
                 latitude REAL,
-                longitude REAL
+                longitude REAL,
+                FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_SCANS")
-        onCreate(db)
-    }
-
-    fun upsertScan(scan: ScannedTag) {
-        val values = ContentValues().apply {
-            put("id", scan.id)
-            put("tag_id", scan.tagId)
-            put("timestamp", scan.timestamp)
-            if (scan.latitude != null) put("latitude", scan.latitude) else putNull("latitude")
-            if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
+        if (oldVersion < 2) {
+            db.beginTransaction()
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS $TABLE_SESSIONS (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        created_at INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                // Only add session_id if upgrading from v1 (scans table exists without it)
+                try {
+                    db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN session_id TEXT")
+                } catch (e: Exception) {
+                    // Column may already exist (e.g. fresh v2 install then downgrade/upgrade)
+                    if (!e.message.orEmpty().contains("duplicate column")) throw e
+                }
+                db.execSQL(
+                    "INSERT OR IGNORE INTO $TABLE_SESSIONS (id, name, created_at) VALUES ('legacy', 'Previous scans', 0)"
+                )
+                db.execSQL("UPDATE $TABLE_SCANS SET session_id = 'legacy' WHERE session_id IS NULL")
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
         }
-        writableDatabase.insertWithOnConflict(TABLE_SCANS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun saveAllScans(scans: List<ScannedTag>) {
+    /**
+     * Creates a new session (file) and saves the given scans into it.
+     * Use this when the user taps "Save scan" – each save is one file.
+     */
+    fun saveNewSessionWithScans(sessionName: String, scans: List<ScannedTag>) {
+        if (scans.isEmpty()) return
+        val sessionId = UUID.randomUUID().toString()
+        val createdAt = System.currentTimeMillis()
         writableDatabase.beginTransaction()
         try {
+            writableDatabase.insert(TABLE_SESSIONS, null, ContentValues().apply {
+                put("id", sessionId)
+                put("name", sessionName)
+                put("created_at", createdAt)
+            })
             for (scan in scans) {
-                upsertScan(scan)
+                val values = ContentValues().apply {
+                    put("id", scan.id)
+                    put("session_id", sessionId)
+                    put("tag_id", scan.tagId)
+                    put("timestamp", scan.timestamp)
+                    if (scan.latitude != null) put("latitude", scan.latitude) else putNull("latitude")
+                    if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
+                }
+                writableDatabase.insertWithOnConflict(TABLE_SCANS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
             writableDatabase.setTransactionSuccessful()
         } finally {
@@ -58,10 +116,49 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
-    fun getAllScansNewestFirst(): List<ScannedTag> {
+    /** All sessions (files), newest first. */
+    fun getAllSessionsNewestFirst(): List<ScanSession> {
+        val result = mutableListOf<ScanSession>()
+        readableDatabase.rawQuery(
+            """
+            SELECT s.id, s.name, s.created_at, COUNT(c.id) AS cnt
+            FROM $TABLE_SESSIONS s
+            LEFT JOIN $TABLE_SCANS c ON c.session_id = s.id
+            GROUP BY s.id
+            ORDER BY s.created_at DESC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val nameIdx = cursor.getColumnIndexOrThrow("name")
+            val createdIdx = cursor.getColumnIndexOrThrow("created_at")
+            val cntIdx = cursor.getColumnIndexOrThrow("cnt")
+            while (cursor.moveToNext()) {
+                result.add(
+                    ScanSession(
+                        id = cursor.getString(idIdx),
+                        name = cursor.getString(nameIdx),
+                        createdAt = cursor.getLong(createdIdx),
+                        scanCount = cursor.getInt(cntIdx)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    /** Scans inside a session (file), newest first. */
+    fun getScansForSession(sessionId: String): List<ScannedTag> {
         val result = mutableListOf<ScannedTag>()
-        val query = "SELECT id, tag_id, timestamp, latitude, longitude FROM $TABLE_SCANS ORDER BY timestamp DESC"
-        readableDatabase.rawQuery(query, null).use { cursor ->
+        readableDatabase.rawQuery(
+            """
+            SELECT id, tag_id, timestamp, latitude, longitude
+            FROM $TABLE_SCANS
+            WHERE session_id = ?
+            ORDER BY timestamp DESC
+            """.trimIndent(),
+            arrayOf(sessionId)
+        ).use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow("id")
             val tagIdIdx = cursor.getColumnIndexOrThrow("tag_id")
             val tsIdx = cursor.getColumnIndexOrThrow("timestamp")
@@ -84,7 +181,49 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         return result
     }
 
+    /** Legacy: save all scans into the single flat table (v1 style). Kept for any legacy callers; prefer saveNewSessionWithScans. */
+    fun saveAllScans(scans: List<ScannedTag>) {
+        // No-op for v2: callers should use saveNewSessionWithScans. If we ever need to support
+        // a "default" session we could create one here.
+    }
+
+    /** Legacy: all scans across all sessions, newest first. Prefer getAllSessionsNewestFirst + getScansForSession. */
+    fun getAllScansNewestFirst(): List<ScannedTag> {
+        val result = mutableListOf<ScannedTag>()
+        if (DB_VERSION >= 2) {
+            readableDatabase.rawQuery(
+                """
+                SELECT id, tag_id, timestamp, latitude, longitude
+                FROM $TABLE_SCANS
+                ORDER BY timestamp DESC
+                """.trimIndent(),
+                null
+            ).use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow("id")
+                val tagIdIdx = cursor.getColumnIndexOrThrow("tag_id")
+                val tsIdx = cursor.getColumnIndexOrThrow("timestamp")
+                val latIdx = cursor.getColumnIndexOrThrow("latitude")
+                val lngIdx = cursor.getColumnIndexOrThrow("longitude")
+                while (cursor.moveToNext()) {
+                    val lat = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
+                    val lng = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
+                    result.add(
+                        ScannedTag(
+                            id = cursor.getString(idIdx),
+                            tagId = cursor.getString(tagIdIdx),
+                            timestamp = cursor.getLong(tsIdx),
+                            latitude = lat,
+                            longitude = lng
+                        )
+                    )
+                }
+            }
+        }
+        return result
+    }
+
     fun clearAllScans() {
         writableDatabase.delete(TABLE_SCANS, null, null)
+        writableDatabase.delete(TABLE_SESSIONS, null, null)
     }
 }

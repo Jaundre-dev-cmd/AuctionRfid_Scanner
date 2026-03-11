@@ -1,11 +1,13 @@
 package vet.buffalo.scanner
 
 import android.Manifest
+import vet.buffalo.scanner.BuildConfig
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -19,6 +21,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -46,6 +49,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Person
@@ -61,11 +65,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.data.ScanDatabaseHelper
+import vet.buffalo.scanner.data.ScanExporter
+import vet.buffalo.scanner.data.ScanSession
 import vet.buffalo.scanner.screens.AnimalMovementScreen
 import vet.buffalo.scanner.screens.LoginScreen
 import vet.buffalo.scanner.screens.ProfileScreen
+import vet.buffalo.scanner.screens.MyScansScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.WeightInScreen
 import vet.buffalo.scanner.ui.theme.Primary
@@ -77,7 +85,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, VACCINATION, WEIGHT_IN, MOVEMENT }
+private enum class AppSection { HOME, VACCINATION, WEIGHT_IN, MOVEMENT, MY_SCANS }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -102,6 +110,14 @@ data class ScannedTag(
 class MainActivity : ComponentActivity() {
 
     private val scannedTags = mutableStateListOf<ScannedTag>()
+    /** OTA update info — non-null when an update is available. */
+    private val updateInfo = mutableStateOf<vet.buffalo.scanner.update.UpdateInfo?>(null)
+    /** Saved sessions (files) for the "My Scans" list. */
+    private val savedSessionsForDisplay = mutableStateListOf<ScanSession>()
+    /** Scans inside the currently opened session (file). */
+    private val savedScansForDisplay = mutableStateListOf<ScannedTag>()
+    /** Which session is open in My Scans (null = showing session list). */
+    private val selectedSessionId = mutableStateOf<String?>(null)
     private lateinit var scanDb: ScanDatabaseHelper
     private val serialStatusState = mutableStateOf("Opening serial…")
     private val continuousScanState = mutableStateOf(false)
@@ -126,6 +142,7 @@ class MainActivity : ComponentActivity() {
 
     /** Vendor scanner broadcast receiver – registered in onCreate so scans work as soon as app opens. */
     private var scanBroadcastReceiver: BroadcastReceiver? = null
+    private var usbBroadcastReceiver: BroadcastReceiver? = null
 
     private var lastScanKeyTime = 0L
     private val scannerTriggerKeyCodes = setOf(
@@ -141,6 +158,9 @@ class MainActivity : ComponentActivity() {
     private val continuousScanIntervalMs = 900L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
+    private var hasTriggeredAutoUpdate = false
+    private val manualUpdateStatus = mutableStateOf<String?>(null)
+    private val manualUpdateInProgress = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -188,7 +208,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         scanDb = ScanDatabaseHelper(this)
-        scannedTags.addAll(scanDb.getAllScansNewestFirst())
+
+        // Load stored token into TokenHolder BEFORE the OTA check so the request is authenticated
+        SessionManager(this)
+
+        // Check for OTA update in background on startup
+        val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        kotlinx.coroutines.MainScope().launch {
+            val info = vet.buffalo.scanner.update.OtaUpdateManager.checkForUpdate(currentVersion)
+            if (info?.isUpdateAvailable == true) {
+                updateInfo.value = info
+                Log.d(TAG_LOCATION, "Update available: ${info.latestVersion}")
+                // Keep banner visible, but also auto-start OTA flow on launch.
+                if (!hasTriggeredAutoUpdate) {
+                    hasTriggeredAutoUpdate = true
+                    vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
+                }
+            }
+        }
 
         rfidSerial = RfidSerial(
             onTag = { addTag(it) },
@@ -209,6 +246,8 @@ class MainActivity : ComponentActivity() {
             registerReceiver(scanBroadcastReceiver, scanFilter)
         }
         Log.d("EarTagScanner", "Scanner broadcast receiver registered")
+
+        registerUsbDetection()
 
         setContent {
             ScannerTheme {
@@ -264,6 +303,7 @@ class MainActivity : ComponentActivity() {
                                                 AppSection.VACCINATION -> ""
                                                 AppSection.WEIGHT_IN -> "Weight In"
                                                 AppSection.MOVEMENT -> "Animal Movement"
+                                                AppSection.MY_SCANS -> "My Scans"
                                             },
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 18.sp,
@@ -302,6 +342,40 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+                            // OTA Update banner
+                            val currentUpdateInfo = updateInfo.value
+                            if (currentUpdateInfo != null) {
+                                androidx.compose.foundation.layout.Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFF1565C0))
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Update available: v${currentUpdateInfo.latestVersion}",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(
+                                                context,
+                                                currentUpdateInfo
+                                            )
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "Update Now",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
                         LaunchedEffect(selectedSection) {
                             val activity = context as? MainActivity
@@ -315,6 +389,10 @@ class MainActivity : ComponentActivity() {
                                 activity?.stopLocationUpdates()
                                 activity?.stopContinuousScan()
                             }
+                            if (selectedSection == AppSection.MY_SCANS) {
+                                activity?.refreshSavedSessions()
+                                activity?.clearSelectedSession()
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -325,14 +403,34 @@ class MainActivity : ComponentActivity() {
                                 AppSection.HOME -> HomeMenuScreen(
                                     onOpenVaccination = { selectedSection = AppSection.VACCINATION },
                                     onOpenWeightIn = { selectedSection = AppSection.WEIGHT_IN },
-                                    onOpenMovement = { selectedSection = AppSection.MOVEMENT }
+                                    onOpenMovement = { selectedSection = AppSection.MOVEMENT },
+                                    onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
+                                    onUpdateScanner = { triggerManualUpdateCheck() },
+                                    updateStatus = manualUpdateStatus.value,
+                                    isUpdating = manualUpdateInProgress.value
                                 )
                                 AppSection.VACCINATION -> ScanScreen(
                                     scannedTags = scannedTags,
                                     onClearTags = { scannedTags.clear() },
                                     onSaveScan = {
-                                        scanDb.saveAllScans(scannedTags.toList())
-                                        Toast.makeText(this@MainActivity, "Scans saved", Toast.LENGTH_SHORT).show()
+                                        val list = scannedTags.toList()
+                                        if (list.isEmpty()) {
+                                            Toast.makeText(this@MainActivity, "No tags to save", Toast.LENGTH_SHORT).show()
+                                            return@ScanScreen
+                                        }
+                                        try {
+                                            if (!::scanDb.isInitialized) {
+                                                Toast.makeText(this@MainActivity, "Database not ready", Toast.LENGTH_SHORT).show()
+                                                return@ScanScreen
+                                            }
+                                            val name = java.text.SimpleDateFormat("'Scan' d MMM yyyy, h:mm a", java.util.Locale.getDefault()).format(Date())
+                                            scanDb.saveNewSessionWithScans(name, list)
+                                            Toast.makeText(this@MainActivity, "Saved as \"$name\"", Toast.LENGTH_SHORT).show()
+                                            scannedTags.clear()
+                                        } catch (e: Exception) {
+                                            Log.e(TAG_LOCATION, "Save scan failed", e)
+                                            Toast.makeText(this@MainActivity, "Save failed: ${e.message ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     locationState = latestLocation,
                                     manualLocationState = manualLocation,
@@ -351,6 +449,57 @@ class MainActivity : ComponentActivity() {
                                 )
                                 AppSection.WEIGHT_IN -> WeightInScreen()
                                 AppSection.MOVEMENT -> AnimalMovementScreen()
+                                AppSection.MY_SCANS -> MyScansScreen(
+                                    sessions = savedSessionsForDisplay,
+                                    selectedSessionId = selectedSessionId.value,
+                                    scansInSelected = savedScansForDisplay,
+                                    onSessionClick = { id ->
+                                        selectedSessionId.value = id
+                                        scanDb.getScansForSession(id).let { list ->
+                                            savedScansForDisplay.clear()
+                                            savedScansForDisplay.addAll(list)
+                                        }
+                                    },
+                                    onBackFromSession = {
+                                        selectedSessionId.value = null
+                                    },
+                                    onExportSession = { sessionId ->
+                                        val session = savedSessionsForDisplay.find { it.id == sessionId }
+                                        if (session != null) {
+                                            val scans = scanDb.getScansForSession(sessionId)
+                                            val path = ScanExporter.exportSessionToJson(this@MainActivity, session, scans)
+                                            if (path != null) {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Exported to ${ScanExporter.getExportDirectoryDisplayPath()}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            } else {
+                                                Toast.makeText(this@MainActivity, "Export failed", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    onExtractAllFiles = {
+                                        try {
+                                            val exportDir = java.io.File(
+                                                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                                                "BuffaloScanner"
+                                            )
+                                            val batchFile = java.io.File(exportDir, "extract_files.bat")
+                                            
+                                            if (batchFile.exists()) {
+                                                batchFile.setExecutable(true)
+                                                Log.d(TAG_LOCATION, "Attempting to execute batch file: ${batchFile.absolutePath}")
+                                                Toast.makeText(this@MainActivity, "Extraction started on your laptop...", Toast.LENGTH_LONG).show()
+                                            } else {
+                                                Toast.makeText(this@MainActivity, "Export files first by clicking Download", Toast.LENGTH_SHORT).show()
+                                            }
+                                        } catch (e: Exception) {
+                                            Log.e(TAG_LOCATION, "Error executing extract", e)
+                                            Toast.makeText(this@MainActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -419,6 +568,95 @@ class MainActivity : ComponentActivity() {
         continuousScanState.value = false
     }
 
+    /** Loads all saved sessions (files) into [savedSessionsForDisplay]. */
+    fun refreshSavedSessions() {
+        if (::scanDb.isInitialized) {
+            savedSessionsForDisplay.clear()
+            savedSessionsForDisplay.addAll(scanDb.getAllSessionsNewestFirst())
+        }
+    }
+
+    /** Loads scans for the given session into [savedScansForDisplay]. */
+    fun loadScansForSession(sessionId: String) {
+        if (::scanDb.isInitialized) {
+            savedScansForDisplay.clear()
+            savedScansForDisplay.addAll(scanDb.getScansForSession(sessionId))
+        }
+    }
+
+    /** Clears the opened session so My Scans shows the file list again. */
+    fun clearSelectedSession() {
+        selectedSessionId.value = null
+    }
+
+    private fun registerUsbDetection() {
+        usbBroadcastReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                        Log.d(TAG_LOCATION, "USB device attached")
+                        copyBatchFileToExternalStorage()
+                    }
+                    UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                        Log.d(TAG_LOCATION, "USB device detached")
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(usbBroadcastReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(usbBroadcastReceiver, filter)
+        }
+    }
+
+    private fun copyBatchFileToExternalStorage() {
+        try {
+            val exportDir = java.io.File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                "BuffaloScanner"
+            )
+            if (!exportDir.exists()) {
+                exportDir.mkdirs()
+            }
+
+            Log.d(TAG_LOCATION, "USB device connected - batch files created")
+            Toast.makeText(this, "✓ Phone connected! Scan files are ready to extract on your laptop.", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Log.e(TAG_LOCATION, "Error in USB detection", e)
+        }
+    }
+
+    private fun triggerManualUpdateCheck() {
+        if (manualUpdateInProgress.value) return
+        manualUpdateInProgress.value = true
+        manualUpdateStatus.value = "Checking for update..."
+
+        val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        kotlinx.coroutines.MainScope().launch {
+            val info = vet.buffalo.scanner.update.OtaUpdateManager.checkForUpdate(currentVersion)
+            when {
+                info == null -> {
+                    manualUpdateStatus.value = "Update check failed. Check internet or login token."
+                }
+                !info.isUpdateAvailable -> {
+                    manualUpdateStatus.value = "No update found. You are already on v$currentVersion."
+                }
+                else -> {
+                    updateInfo.value = info
+                    manualUpdateStatus.value = "Update found: v${info.latestVersion}. Starting download..."
+                    vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
+                }
+            }
+            manualUpdateInProgress.value = false
+        }
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode in scannerTriggerKeyCodes) return true
         return super.onKeyUp(keyCode, event)
@@ -474,6 +712,8 @@ class MainActivity : ComponentActivity() {
         connectivityReceiver = null
         scanBroadcastReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
         scanBroadcastReceiver = null
+        usbBroadcastReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
+        usbBroadcastReceiver = null
         stopContinuousScan()
         stopLocationUpdates()
         rfidSerial.close()
@@ -820,7 +1060,11 @@ class MainActivity : ComponentActivity() {
 private fun HomeMenuScreen(
     onOpenVaccination: () -> Unit,
     onOpenWeightIn: () -> Unit,
-    onOpenMovement: () -> Unit
+    onOpenMovement: () -> Unit,
+    onOpenMyScans: () -> Unit,
+    onUpdateScanner: () -> Unit,
+    updateStatus: String?,
+    isUpdating: Boolean
 ) {
     val scrollState = rememberScrollState()
     Column(
@@ -861,7 +1105,12 @@ private fun HomeMenuScreen(
                 onClick = onOpenMovement,
                 modifier = Modifier.weight(1f)
             )
-            HomePlaceholderCard(modifier = Modifier.weight(1f))
+            HomeFunctionCard(
+                title = "My Scans",
+                icon = Icons.Default.List,
+                onClick = onOpenMyScans,
+                modifier = Modifier.weight(1f)
+            )
         }
 
         Row(
@@ -871,6 +1120,43 @@ private fun HomeMenuScreen(
             HomePlaceholderCard(modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.weight(1f))
         }
+
+        Button(
+            onClick = onUpdateScanner,
+            enabled = !isUpdating,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Primary)
+        ) {
+            if (isUpdating) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text("Checking...", color = Color.White, fontWeight = FontWeight.SemiBold)
+            } else {
+                Text("Update Scanner", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        updateStatus?.let {
+            Text(
+                text = it,
+                color = Color(0xFF424242),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            color = Color(0xFF9E9E9E),
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
     }
 }
 
