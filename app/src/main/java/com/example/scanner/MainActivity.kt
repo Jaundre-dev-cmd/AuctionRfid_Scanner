@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
@@ -278,68 +279,84 @@ class MainActivity : ComponentActivity() {
                                 color = Color.White,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp, max = 56.dp)
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (selectedSection != AppSection.HOME) {
-                                            IconButton(onClick = { selectedSection = AppSection.HOME }) {
-                                                Icon(
-                                                    imageVector = Icons.Default.ArrowBack,
-                                                    contentDescription = "Back",
-                                                    tint = Primary
-                                                )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp, max = 56.dp)
+                                            .padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (selectedSection != AppSection.HOME) {
+                                                IconButton(
+                                                    onClick = { selectedSection = AppSection.HOME },
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .offset(x = (-8).dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.ArrowBack,
+                                                        contentDescription = "Back",
+                                                        tint = Primary
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
                                             }
-                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                when (selectedSection) {
+                                                    AppSection.HOME -> ""
+                                                    AppSection.VACCINATION -> ""
+                                                    AppSection.WEIGHT_IN -> "Weight In"
+                                                    AppSection.MOVEMENT -> "Animal Movement"
+                                                    AppSection.MY_SCANS -> "My Scans"
+                                                },
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 18.sp,
+                                                color = Primary
+                                            )
                                         }
                                         Text(
-                                            when (selectedSection) {
-                                                AppSection.HOME -> ""
-                                                AppSection.VACCINATION -> ""
-                                                AppSection.WEIGHT_IN -> "Weight In"
-                                                AppSection.MOVEMENT -> "Animal Movement"
-                                                AppSection.MY_SCANS -> "My Scans"
-                                            },
+                                            text = if (selectedSection == AppSection.VACCINATION) "Scanning now" else "",
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            fontSize = 18.sp,
-                                            color = Primary
+                                            color = if (isScannerArmedAndReady(
+                                                status = serialStatusState.value,
+                                                isArmed = continuousScanState.value
+                                            )) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                            modifier = Modifier.weight(1f),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                         )
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(1.dp),
-                                            horizontalAlignment = Alignment.Start
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            TopBarStatusPill(
-                                                label = "GPS",
-                                                isActive = latestLocation.value != null || manualLocation.value != null
-                                            )
-                                            TopBarStatusPill(
-                                                label = "SIG",
-                                                isActive = isNetworkConnected.value
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { showLoginScreen = true },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Person,
-                                                contentDescription = "Profile",
-                                                tint = Color(0xFF424242),
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                                                horizontalAlignment = Alignment.Start
+                                            ) {
+                                                TopBarStatusPill(
+                                                    label = "GPS",
+                                                    isActive = latestLocation.value != null || manualLocation.value != null
+                                                )
+                                                TopBarStatusPill(
+                                                    label = "SIG",
+                                                    isActive = isNetworkConnected.value
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { showLoginScreen = true },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Person,
+                                                    contentDescription = "Profile",
+                                                    tint = Color(0xFF424242),
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                }
                             }
                             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
                             // OTA Update banner

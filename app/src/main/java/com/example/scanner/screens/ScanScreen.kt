@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
@@ -12,7 +11,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,17 +89,17 @@ fun ScanScreen(
                 }
             }
         }
-    if (showManualLocationDialog) {
-        ManualLocationDialog(
-            initialLat = manual?.first,
-            initialLng = manual?.second,
-            onDismiss = { showManualLocationDialog = false },
-            onConfirm = { lat, lng ->
-                onSetManualLocation(lat, lng)
-                showManualLocationDialog = false
-            }
-        )
-    }
+        if (showManualLocationDialog) {
+            ManualLocationDialog(
+                initialLat = manual?.first,
+                initialLng = manual?.second,
+                onDismiss = { showManualLocationDialog = false },
+                onConfirm = { lat, lng ->
+                    onSetManualLocation(lat, lng)
+                    showManualLocationDialog = false
+                }
+            )
+        }
 
         LazyColumn(
             state = listState,
@@ -133,41 +131,25 @@ fun ScanScreen(
         ) {
             val bottomBarShape = RoundedCornerShape(6.dp)
             val bottomBarHeight = 48.dp
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = onTriggerScan,
+                OutlinedButton(
+                    onClick = onClearTags,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
+                        .weight(1f)
+                        .height(bottomBarHeight),
                     shape = bottomBarShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0))
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(22.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Scan", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onClearTags,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(bottomBarHeight),
-                        shape = bottomBarShape,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
                     Button(
                         onClick = onSaveScan,
                         modifier = Modifier
@@ -178,9 +160,8 @@ fun ScanScreen(
                     ) {
                         Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Save scan", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
-                }
             }
         }
     }
@@ -188,62 +169,30 @@ fun ScanScreen(
 
 @Composable
 private fun ScannerReadinessCard(scannerReady: Boolean) {
-    val activeColor = if (scannerReady) Color(0xFF2E7D32) else Color(0xFFC62828)
-    val activeBg = if (scannerReady) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)
     val statusText = if (scannerReady) "Scanner ready to scan" else "Scanner not ready"
     val statusSubText = if (scannerReady) {
         "Press the device scan button"
     } else {
         "Double-press the scan button to activate"
     }
-    Card(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 20.dp),
-        colors = CardDefaults.cardColors(containerColor = CardBackground),
-        shape = RoundedCornerShape(16.dp)
+            .padding(vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 22.dp, horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .background(activeColor.copy(alpha = 0.12f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(activeColor.copy(alpha = 0.95f), CircleShape)
-                )
-            }
-
-            Text(
-                text = statusText,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
-            )
-            Surface(color = activeBg, shape = RoundedCornerShape(14.dp)) {
-                Text(
-                    text = if (scannerReady) "READY" else "NOT READY",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = activeColor
-                )
-            }
-            Text(
-                text = statusSubText,
-                fontSize = 13.sp,
-                color = TextSecondary
-            )
-        }
+        Text(
+            text = statusText,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary
+        )
+        Text(
+            text = statusSubText,
+            fontSize = 13.sp,
+            color = TextSecondary
+        )
     }
 }
 
@@ -309,18 +258,7 @@ private fun NumberedTagRow(index: Int, tag: ScannedTag) {
                         letterSpacing = 0.5.sp
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFFF0F0F0)
-                ) {
-                    Text(
-                        text = "EAR TAG",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+                // Removed "EAR TAG" label - user knows it's an ear tag
             }
             Spacer(modifier = Modifier.height(12.dp))
             Row(
