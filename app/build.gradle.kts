@@ -28,8 +28,8 @@ android {
         applicationId = "vet.buffalo.scanner"
         minSdk = 22
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.0.14"
+        versionCode = 19
+        versionName = "1.0.19"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -9,8 +9,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +46,7 @@ fun ScanScreen(
     onSetManualLocation: (lat: Double, lng: Double) -> Unit,
     onClearManualLocation: () -> Unit,
     scannerReady: Boolean,
+    selectedVaccine: String = "",
     onTriggerScan: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
@@ -61,7 +62,39 @@ fun ScanScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(Surface)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color(0xFFE9E9E9))) {
+
+        // Vaccine session banner
+        if (selectedVaccine.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Vaccines,
+                    contentDescription = null,
+                    tint = Primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Session vaccine:",
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+                Text(
+                    text = selectedVaccine,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Primary
+                )
+            }
+            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+        }
+
         if (!hasLocation) {
             Column(
                 modifier = Modifier
@@ -123,33 +156,34 @@ fun ScanScreen(
             }
         }
 
-        HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = Color.White,
-            shadowElevation = 8.dp
-        ) {
-            val bottomBarShape = RoundedCornerShape(6.dp)
-            val bottomBarHeight = 48.dp
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        if (scannedTags.isNotEmpty()) {
+            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color.White,
+                shadowElevation = 8.dp
             ) {
-                OutlinedButton(
-                    onClick = onClearTags,
+                val bottomBarShape = RoundedCornerShape(6.dp)
+                val bottomBarHeight = 48.dp
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(bottomBarHeight),
-                    shape = bottomBarShape,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
+                    OutlinedButton(
+                        onClick = onClearTags,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(bottomBarHeight),
+                        shape = bottomBarShape,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Clear all", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
                     Button(
                         onClick = onSaveScan,
                         modifier = Modifier
@@ -162,6 +196,7 @@ fun ScanScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
+                }
             }
         }
     }
@@ -169,18 +204,19 @@ fun ScanScreen(
 
 @Composable
 private fun ScannerReadinessCard(scannerReady: Boolean) {
-    val statusText = if (scannerReady) "Scanner ready to scan" else "Scanner not ready"
+    val statusText = if (scannerReady) "Ready to Scan" else "Scanner Not Ready"
     val statusSubText = if (scannerReady) {
-        "Press the device scan button"
+        "Press the scan button on your device to scan an ear tag"
     } else {
-        "Double-press the scan button to activate"
+        "Double-press the scan button on your device to activate"
     }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 20.dp),
+            .padding(top = 40.dp, bottom = 20.dp, start = 16.dp, end = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
             text = statusText,
@@ -191,7 +227,9 @@ private fun ScannerReadinessCard(scannerReady: Boolean) {
         Text(
             text = statusSubText,
             fontSize = 13.sp,
-            color = TextSecondary
+            color = TextSecondary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            lineHeight = 20.sp
         )
     }
 }
@@ -258,7 +296,6 @@ private fun NumberedTagRow(index: Int, tag: ScannedTag) {
                         letterSpacing = 0.5.sp
                     )
                 }
-                // Removed "EAR TAG" label - user knows it's an ear tag
             }
             Spacer(modifier = Modifier.height(12.dp))
             Row(

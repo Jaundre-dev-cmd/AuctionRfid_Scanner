@@ -76,6 +76,7 @@ import vet.buffalo.scanner.screens.LoginScreen
 import vet.buffalo.scanner.screens.ProfileScreen
 import vet.buffalo.scanner.screens.MyScansScreen
 import vet.buffalo.scanner.screens.ScanScreen
+import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.WeightInScreen
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
@@ -86,7 +87,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, VACCINATION, WEIGHT_IN, MOVEMENT, MY_SCANS }
+private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MOVEMENT, MY_SCANS }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -255,6 +256,7 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val sessionManager = remember(context) { SessionManager(context.applicationContext) }
                 var selectedSection by remember { mutableStateOf(AppSection.HOME) }
+                var selectedVaccine by remember { mutableStateOf("") }
                 var showLoginScreen by remember { mutableStateOf(false) }
                 val locationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -290,7 +292,12 @@ class MainActivity : ComponentActivity() {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             if (selectedSection != AppSection.HOME) {
                                                 IconButton(
-                                                    onClick = { selectedSection = AppSection.HOME },
+                                                    onClick = {
+                                                        selectedSection = when (selectedSection) {
+                                                            AppSection.VACCINATION -> AppSection.VACCINE_SELECTION
+                                                            else -> AppSection.HOME
+                                                        }
+                                                    },
                                                     modifier = Modifier
                                                         .size(40.dp)
                                                         .offset(x = (-8).dp)
@@ -306,6 +313,7 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 when (selectedSection) {
                                                     AppSection.HOME -> ""
+                                                    AppSection.VACCINE_SELECTION -> "Vaccine"
                                                     AppSection.VACCINATION -> ""
                                                     AppSection.WEIGHT_IN -> "Weight In"
                                                     AppSection.MOVEMENT -> "Animal Movement"
@@ -402,7 +410,7 @@ class MainActivity : ComponentActivity() {
                                     activity?.startLocationUpdates()
                                 }
                                 activity?.startContinuousScan()
-                            } else {
+                            } else if (selectedSection != AppSection.VACCINE_SELECTION) {
                                 activity?.stopLocationUpdates()
                                 activity?.stopContinuousScan()
                             }
@@ -418,7 +426,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             when (selectedSection) {
                                 AppSection.HOME -> HomeMenuScreen(
-                                    onOpenVaccination = { selectedSection = AppSection.VACCINATION },
+                                    onOpenVaccination = { selectedSection = AppSection.VACCINE_SELECTION },
                                     onOpenWeightIn = { selectedSection = AppSection.WEIGHT_IN },
                                     onOpenMovement = { selectedSection = AppSection.MOVEMENT },
                                     onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
@@ -426,7 +434,14 @@ class MainActivity : ComponentActivity() {
                                     updateStatus = manualUpdateStatus.value,
                                     isUpdating = manualUpdateInProgress.value
                                 )
+                                AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
+                                    onNext = { vaccine ->
+                                        selectedVaccine = vaccine
+                                        selectedSection = AppSection.VACCINATION
+                                    }
+                                )
                                 AppSection.VACCINATION -> ScanScreen(
+                                    selectedVaccine = selectedVaccine,
                                     scannedTags = scannedTags,
                                     onClearTags = { scannedTags.clear() },
                                     onSaveScan = {
@@ -1108,7 +1123,7 @@ private fun HomeMenuScreen(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             HomeFunctionCard(
-                title = "Vaccination",
+                title = "Vaccine",
                 icon = Icons.Default.Vaccines,
                 onClick = onOpenVaccination,
                 modifier = Modifier.weight(1f)
