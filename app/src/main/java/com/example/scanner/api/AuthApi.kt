@@ -69,7 +69,49 @@ data class ScannerVersionResponse(
     val file: ScannerVersionFile? get() = data?.file
 }
 
+/** A single tag entry for POST /scan-tags/bulk-scan */
+data class BulkScanTag(
+    @SerializedName("user_id")          val userId: Long?,
+    @SerializedName("tag_number")       val tagNumber: String,
+    @SerializedName("latitude")         val latitude: Double?,
+    @SerializedName("longitude")        val longitude: Double?,
+    @SerializedName("synced")           val synced: Boolean = false,
+    @SerializedName("scanned_at")       val scannedAt: String,
+    @SerializedName("fingerprint")      val fingerprint: String,
+    @SerializedName("fingerprint_hash") val fingerprintHash: String,
+    @SerializedName("package_uuid_b64") val packageUuidB64: String? = null
+)
+
+/** Request body for POST /scan-tags/bulk-scan */
+data class BulkScanRequest(
+    val tags: List<BulkScanTag>
+)
+
+/** Response from POST /scan-tags/bulk-scan */
+data class BulkScanResponse(
+    val message: String?,
+    val status: Int?
+)
+
+/** A single medicine from GET /medicine/get-medicines-list */
+data class Medicine(
+    val id: Long,
+    val name: String
+)
+
+/** Response wrapper for GET /medicine/get-medicines-list */
+data class MedicinesListResponse(
+    val data: List<Medicine>?,
+    val message: String?,
+    val status: Int?
+)
+
 interface AuthApi {
+    @POST("scan-tags/bulk-scan")
+    suspend fun bulkScan(@Body body: BulkScanRequest): Response<BulkScanResponse>
+
+    @GET("medicine/get-medicines-list")
+    suspend fun getMedicinesList(): Response<MedicinesListResponse>
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): Response<LoginResponse>
 

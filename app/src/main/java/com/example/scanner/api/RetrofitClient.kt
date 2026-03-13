@@ -1,6 +1,7 @@
 package vet.buffalo.scanner.api
 
 import android.util.Log
+import com.google.gson.GsonBuilder
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -93,10 +94,14 @@ val downloadHttpClient: OkHttpClient = OkHttpClient.Builder()
             .build()
     }
 
+private val gson = GsonBuilder()
+    .serializeSpecialFloatingPointValues()
+    .create()
+
 private val retrofit = Retrofit.Builder()
     .baseUrl(BASE_URL)
     .client(okHttpClient)
-    .addConverterFactory(GsonConverterFactory.create())
+    .addConverterFactory(GsonConverterFactory.create(gson))
     .build()
 
 val authApi: AuthApi = retrofit.create(AuthApi::class.java)

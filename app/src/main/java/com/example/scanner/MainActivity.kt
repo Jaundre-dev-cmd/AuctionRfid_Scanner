@@ -39,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -48,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocalShipping
@@ -146,7 +148,6 @@ class MainActivity : ComponentActivity() {
     private var scanBroadcastReceiver: BroadcastReceiver? = null
     private var usbBroadcastReceiver: BroadcastReceiver? = null
 
-    private var lastScanKeyTime = 0L
     private val scannerTriggerKeyCodes = setOf(
         KeyEvent.KEYCODE_DPAD_DOWN,
         KeyEvent.KEYCODE_ENTER,
@@ -156,7 +157,6 @@ class MainActivity : ComponentActivity() {
         KeyEvent.KEYCODE_F5,
         KeyEvent.KEYCODE_VOLUME_DOWN
     )
-    private val doublePressWindowMs = 450L
     private val continuousScanIntervalMs = 900L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
@@ -221,11 +221,20 @@ class MainActivity : ComponentActivity() {
             if (info?.isUpdateAvailable == true) {
                 updateInfo.value = info
                 Log.d(TAG_LOCATION, "Update available: ${info.latestVersion}")
-                // Keep banner visible, but also auto-start OTA flow on launch.
-                if (!hasTriggeredAutoUpdate) {
+                // Only auto-download if we haven't already tried this version.
+                // This prevents an infinite install loop when the APK on the server
+                // has the wrong versionCode and Android keeps "installing" the same version.
+                val prefs = getSharedPreferences("ota_prefs", Context.MODE_PRIVATE)
+                val lastAttempted = prefs.getString("last_attempted_version", "")
+                if (!hasTriggeredAutoUpdate && lastAttempted != info.latestVersion) {
                     hasTriggeredAutoUpdate = true
+                    prefs.edit().putString("last_attempted_version", info.latestVersion).apply()
                     vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
                 }
+            } else {
+                // Successfully on latest version — clear the attempted flag
+                val prefs = getSharedPreferences("ota_prefs", Context.MODE_PRIVATE)
+                prefs.edit().remove("last_attempted_version").apply()
             }
         }
 
@@ -257,6 +266,8 @@ class MainActivity : ComponentActivity() {
                 val sessionManager = remember(context) { SessionManager(context.applicationContext) }
                 var selectedSection by remember { mutableStateOf(AppSection.HOME) }
                 var selectedVaccine by remember { mutableStateOf("") }
+                var selectedMedicineId by remember { mutableStateOf<Long?>(null) }
+                var activeFunctions by remember { mutableStateOf(setOf<AppSection>()) }
                 var showLoginScreen by remember { mutableStateOf(false) }
                 val locationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -426,22 +437,37 @@ class MainActivity : ComponentActivity() {
                         ) {
                             when (selectedSection) {
                                 AppSection.HOME -> HomeMenuScreen(
-                                    onOpenVaccination = { selectedSection = AppSection.VACCINE_SELECTION },
-                                    onOpenWeightIn = { selectedSection = AppSection.WEIGHT_IN },
-                                    onOpenMovement = { selectedSection = AppSection.MOVEMENT },
+                                    onStart = { functions ->
+                                        activeFunctions = functions
+                                        if (AppSection.VACCINATION in functions) {
+                                            selectedSection = AppSection.VACCINE_SELECTION
+                                        } else {
+                                            selectedSection = AppSection.VACCINATION
+                                        }
+                                    },
                                     onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
                                     onUpdateScanner = { triggerManualUpdateCheck() },
                                     updateStatus = manualUpdateStatus.value,
                                     isUpdating = manualUpdateInProgress.value
                                 )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
-                                    onNext = { vaccine ->
-                                        selectedVaccine = vaccine
+                                    onNext = { medicine ->
+                                        selectedVaccine = medicine.name
+                                        selectedMedicineId = medicine.id
                                         selectedSection = AppSection.VACCINATION
                                     }
                                 )
                                 AppSection.VACCINATION -> ScanScreen(
                                     selectedVaccine = selectedVaccine,
+                                    activeModes = activeFunctions
+                                        .filter { it != AppSection.VACCINATION }
+                                        .mapNotNull { section ->
+                                            when (section) {
+                                                AppSection.WEIGHT_IN -> "Weight In"
+                                                AppSection.MOVEMENT -> "Movement"
+                                                else -> null
+                                            }
+                                        },
                                     scannedTags = scannedTags,
                                     onClearTags = { scannedTags.clear() },
                                     onSaveScan = {
@@ -450,6 +476,7 @@ class MainActivity : ComponentActivity() {
                                             Toast.makeText(this@MainActivity, "No tags to save", Toast.LENGTH_SHORT).show()
                                             return@ScanScreen
                                         }
+                                        // Save locally first
                                         try {
                                             if (!::scanDb.isInitialized) {
                                                 Toast.makeText(this@MainActivity, "Database not ready", Toast.LENGTH_SHORT).show()
@@ -457,11 +484,55 @@ class MainActivity : ComponentActivity() {
                                             }
                                             val name = java.text.SimpleDateFormat("'Scan' d MMM yyyy, h:mm a", java.util.Locale.getDefault()).format(Date())
                                             scanDb.saveNewSessionWithScans(name, list)
-                                            Toast.makeText(this@MainActivity, "Saved as \"$name\"", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(this@MainActivity, "Saved locally — uploading...", Toast.LENGTH_SHORT).show()
                                             scannedTags.clear()
                                         } catch (e: Exception) {
-                                            Log.e(TAG_LOCATION, "Save scan failed", e)
+                                            Log.e(TAG_LOCATION, "Local save failed", e)
                                             Toast.makeText(this@MainActivity, "Save failed: ${e.message ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                                            return@ScanScreen
+                                        }
+                                        // Upload to buffer table via bulk-scan API
+                                        val tagsSnapshot = list
+                                        val medicineIdSnapshot = selectedMedicineId
+                                        kotlinx.coroutines.MainScope().launch {
+                                            try {
+                                                val (fingerprint, fingerprintHash) = DeviceFingerprint.get(this@MainActivity)
+                                                val userId = sessionManager.getProfile()?.id
+                                                val isoFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
+                                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                                }
+                                                val bulkTags = tagsSnapshot.map { tag ->
+                                                    vet.buffalo.scanner.api.BulkScanTag(
+                                                        userId = userId,
+                                                        tagNumber = tag.tagId.replace(" ", ""),
+                                                        latitude = tag.latitude?.let { "%.12f".format(it).toDouble() },
+                                                        longitude = tag.longitude?.let { "%.12f".format(it).toDouble() },
+                                                        synced = false,
+                                                        scannedAt = isoFormat.format(java.util.Date(tag.timestamp)),
+                                                        fingerprint = fingerprint,
+                                                        fingerprintHash = fingerprintHash,
+                                                        packageUuidB64 = medicineIdSnapshot?.let {
+                                                            android.util.Base64.encodeToString(
+                                                                it.toString().toByteArray(),
+                                                                android.util.Base64.NO_WRAP
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                                val response = vet.buffalo.scanner.api.authApi.bulkScan(
+                                                    vet.buffalo.scanner.api.BulkScanRequest(tags = bulkTags)
+                                                )
+                                                if (response.isSuccessful) {
+                                                    Log.d(TAG_LOCATION, "Bulk scan uploaded: ${bulkTags.size} tags")
+                                                    Toast.makeText(this@MainActivity, "✓ ${bulkTags.size} tags uploaded to server", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Log.w(TAG_LOCATION, "Bulk scan failed: ${response.code()} ${response.message()}")
+                                                    Toast.makeText(this@MainActivity, "Upload failed (${response.code()}) — saved locally", Toast.LENGTH_LONG).show()
+                                                }
+                                            } catch (e: Exception) {
+                                                Log.e(TAG_LOCATION, "Bulk scan exception", e)
+                                                Toast.makeText(this@MainActivity, "No connection — saved locally only", Toast.LENGTH_LONG).show()
+                                            }
                                         }
                                     },
                                     locationState = latestLocation,
@@ -562,15 +633,8 @@ class MainActivity : ComponentActivity() {
         // list scrolling inside onKeyDown, so we must grab it here at dispatch time.
         if (event.keyCode in scannerTriggerKeyCodes) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                val now = System.currentTimeMillis()
-                val isDoublePress = (now - lastScanKeyTime) < doublePressWindowMs
-                lastScanKeyTime = now
-                Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} isDoublePress=$isDoublePress")
-                if (isDoublePress) {
-                    toggleContinuousScan()
-                } else if (!continuousScanState.value) {
-                    rfidSerial.triggerScan()
-                }
+                Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — toggling scan")
+                toggleContinuousScan()
             }
             return true
         }
@@ -691,6 +755,8 @@ class MainActivity : ComponentActivity() {
                 else -> {
                     updateInfo.value = info
                     manualUpdateStatus.value = "Update found: v${info.latestVersion}. Starting download..."
+                    val prefs = getSharedPreferences("ota_prefs", Context.MODE_PRIVATE)
+                    prefs.edit().putString("last_attempted_version", info.latestVersion).apply()
                     vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
                 }
             }
@@ -736,6 +802,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateNetworkState()
+        // After OTA install, user may press "Done" returning to old app instance.
+        // Clear the update banner if the installed version now matches the latest.
+        try {
+            val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName?.trim() ?: ""
+            val latestFromBanner = updateInfo.value?.latestVersion?.trim()
+            if (latestFromBanner != null && latestFromBanner == currentVersion) {
+                updateInfo.value = null
+                manualUpdateStatus.value = null
+            }
+        } catch (_: Exception) { }
         if (currentSectionForLocation == AppSection.VACCINATION) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 startLocationUpdates()
@@ -1099,15 +1175,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun HomeMenuScreen(
-    onOpenVaccination: () -> Unit,
-    onOpenWeightIn: () -> Unit,
-    onOpenMovement: () -> Unit,
+    onStart: (functions: Set<AppSection>) -> Unit,
     onOpenMyScans: () -> Unit,
     onUpdateScanner: () -> Unit,
     updateStatus: String?,
     isUpdating: Boolean
 ) {
     val scrollState = rememberScrollState()
+    var selected by remember { mutableStateOf(setOf<AppSection>()) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1118,20 +1194,38 @@ private fun HomeMenuScreen(
     ) {
         Spacer(modifier = Modifier.height(10.dp))
 
+        Text(
+            text = if (selected.isEmpty()) "Select one or more functions to start a session"
+                   else "${selected.size} ${if (selected.size == 1) "function" else "functions"} selected — tap Start Session",
+            fontSize = 13.sp,
+            color = if (selected.isEmpty()) Color(0xFF9E9E9E) else Primary,
+            fontWeight = if (selected.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             HomeFunctionCard(
-                title = "Vaccine",
+                title = "Vaccinate",
                 icon = Icons.Default.Vaccines,
-                onClick = onOpenVaccination,
+                selected = AppSection.VACCINATION in selected,
+                onToggle = {
+                    selected = if (AppSection.VACCINATION in selected)
+                        selected - AppSection.VACCINATION else selected + AppSection.VACCINATION
+                },
                 modifier = Modifier.weight(1f)
             )
             HomeFunctionCard(
                 title = "Weight In",
                 icon = Icons.Default.MonitorWeight,
-                onClick = onOpenWeightIn,
+                selected = AppSection.WEIGHT_IN in selected,
+                onToggle = {
+                    selected = if (AppSection.WEIGHT_IN in selected)
+                        selected - AppSection.WEIGHT_IN else selected + AppSection.WEIGHT_IN
+                },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1143,23 +1237,50 @@ private fun HomeMenuScreen(
             HomeFunctionCard(
                 title = "Movement",
                 icon = Icons.Default.LocalShipping,
-                onClick = onOpenMovement,
+                selected = AppSection.MOVEMENT in selected,
+                onToggle = {
+                    selected = if (AppSection.MOVEMENT in selected)
+                        selected - AppSection.MOVEMENT else selected + AppSection.MOVEMENT
+                },
                 modifier = Modifier.weight(1f)
             )
-            HomeFunctionCard(
-                title = "My Scans",
-                icon = Icons.Default.List,
+            Card(
                 onClick = onOpenMyScans,
-                modifier = Modifier.weight(1f)
-            )
+                modifier = Modifier.weight(1f).height(140.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(12.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier.size(58.dp).background(Color(0xFFF3F3F3), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.List, contentDescription = null, tint = Primary, modifier = Modifier.size(32.dp))
+                    }
+                    Text("My Scans", color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            HomePlaceholderCard(modifier = Modifier.weight(1f))
-            Spacer(modifier = Modifier.weight(1f))
+        if (selected.isNotEmpty()) {
+            Button(
+                onClick = { onStart(selected) },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    "Start Session (${selected.size} ${if (selected.size == 1) "function" else "functions"})",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
         }
 
         Button(
@@ -1168,7 +1289,9 @@ private fun HomeMenuScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Primary)
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (selected.isEmpty()) Primary else Color(0xFF757575)
+            )
         ) {
             if (isUpdating) {
                 CircularProgressIndicator(
@@ -1229,42 +1352,68 @@ private fun TopBarStatusPill(label: String, isActive: Boolean) {
 private fun HomeFunctionCard(
     title: String,
     icon: ImageVector,
-    onClick: () -> Unit,
+    onToggle: () -> Unit,
+    selected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Card(
-        onClick = onClick,
+        onClick = onToggle,
         modifier = modifier.height(140.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) Color(0xFFE8F0FE) else Color.White
+        ),
         shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = if (selected) BorderStroke(2.dp, Primary) else null,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 4.dp else 2.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
                 modifier = Modifier
-                    .size(58.dp)
-                    .background(Color(0xFFF3F3F3), CircleShape),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Primary,
-                    modifier = Modifier.size(32.dp)
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .background(
+                            if (selected) Color(0xFFD0E4FF) else Color(0xFFF3F3F3),
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = Primary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Text(
+                    text = title,
+                    color = if (selected) Primary else Color.Black,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
-            Text(
-                text = title,
-                color = Color.Black,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(22.dp)
+                        .background(Primary, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }

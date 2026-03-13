@@ -48,7 +48,7 @@ object OtaUpdateManager {
                         else -> "scanner_version_${latestVersion}.apk"
                     }
                     val downloadUrl = resolveDownloadUrl(rawFileName.ifBlank { fileName })
-                    val isUpdateAvailable = latestVersion.trim() != currentVersionName.trim()
+                    val isUpdateAvailable = isServerVersionNewer(latestVersion, currentVersionName)
                     Log.d(TAG, "Server version: $latestVersion, Current: $currentVersionName, Update needed: $isUpdateAvailable")
                     UpdateInfo(
                         latestVersion = latestVersion,
@@ -138,6 +138,23 @@ object OtaUpdateManager {
                 }
             }
         }
+    }
+
+    /**
+     * Returns true ONLY if the server version is strictly newer than the installed version.
+     * Compares each numeric segment so 1.0.35 (device) > 1.0.34 (server) → false (no update needed).
+     */
+    private fun isServerVersionNewer(serverVersion: String, currentVersion: String): Boolean {
+        val server = serverVersion.trim().split(".").map { it.toIntOrNull() ?: 0 }
+        val current = currentVersion.trim().split(".").map { it.toIntOrNull() ?: 0 }
+        val len = maxOf(server.size, current.size)
+        for (i in 0 until len) {
+            val s = server.getOrElse(i) { 0 }
+            val c = current.getOrElse(i) { 0 }
+            if (s > c) return true
+            if (s < c) return false
+        }
+        return false // equal — no update needed
     }
 
     private fun resolveDownloadUrl(fileNameOrUrl: String): String {

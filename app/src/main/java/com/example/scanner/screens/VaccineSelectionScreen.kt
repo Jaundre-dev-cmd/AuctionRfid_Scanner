@@ -4,79 +4,165 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.RadioButtonChecked
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import vet.buffalo.scanner.api.Medicine
+import vet.buffalo.scanner.api.authApi
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
 
-private val vaccines = listOf("Dolvet")
-
 @Composable
 fun VaccineSelectionScreen(
-    onNext: (vaccine: String) -> Unit
+    onNext: (medicine: Medicine) -> Unit
 ) {
-    var selected by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf<Medicine?>(null) }
+    var medicines by remember { mutableStateOf<List<Medicine>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        scope.launch {
+            try {
+                val response = authApi.getMedicinesList()
+                if (response.isSuccessful) {
+                    medicines = response.body()?.data ?: emptyList()
+                    errorMessage = null
+                } else {
+                    errorMessage = "Failed to load medicines (${response.code()})"
+                }
+            } catch (e: Exception) {
+                errorMessage = "No connection — check your internet"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White)
     ) {
-        // Simple header
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 32.dp)
+                .padding(horizontal = 20.dp, vertical = 20.dp)
         ) {
             Text(
-                text = "Select Vaccine",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
+                text = "Select Medicine",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
-            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Choose the vaccine type for this vaccination session",
-                fontSize = 14.sp,
-                color = TextSecondary,
-                lineHeight = 20.sp
+                text = "Choose the medicine for this session",
+                fontSize = 12.sp,
+                color = TextSecondary
             )
         }
 
         HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
 
-        // Clean vaccine list
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            vaccines.forEach { vaccine ->
-                val isSelected = selected == vaccine
-                VaccineOption(
-                    name = vaccine,
-                    isSelected = isSelected,
-                    onClick = { selected = vaccine }
-                )
+            when {
+                isLoading -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(color = Primary, modifier = Modifier.size(36.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Loading medicines...", fontSize = 13.sp, color = TextSecondary)
+                    }
+                }
+                errorMessage != null -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = errorMessage ?: "",
+                            fontSize = 14.sp,
+                            color = Color(0xFFC62828),
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = {
+                                isLoading = true
+                                errorMessage = null
+                                scope.launch {
+                                    try {
+                                        val response = authApi.getMedicinesList()
+                                        if (response.isSuccessful) {
+                                            medicines = response.body()?.data ?: emptyList()
+                                            errorMessage = null
+                                        } else {
+                                            errorMessage = "Failed to load medicines (${response.code()})"
+                                        }
+                                    } catch (e: Exception) {
+                                        errorMessage = "No connection — check your internet"
+                                    } finally {
+                                        isLoading = false
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Retry", color = Primary)
+                        }
+                    }
+                }
+                medicines.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text("No medicines found", fontSize = 14.sp, color = TextSecondary)
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(medicines) { medicine ->
+                            val isSelected = selected?.id == medicine.id
+                            MedicineOption(
+                                name = medicine.name,
+                                isSelected = isSelected,
+                                onClick = { selected = medicine }
+                            )
+                        }
+                    }
+                }
             }
         }
 
         HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
 
-        // Bottom button
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = Color.White
@@ -84,10 +170,11 @@ fun VaccineSelectionScreen(
             Button(
                 onClick = { selected?.let { onNext(it) } },
                 enabled = selected != null,
+
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp)
-                    .height(48.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .height(44.dp),
                 shape = RoundedCornerShape(6.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Primary,
@@ -95,9 +182,9 @@ fun VaccineSelectionScreen(
                 )
             ) {
                 Text(
-                    text = "Next",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = if (selected != null) "Next — ${selected!!.name}" else "Next",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                     color = Color.White
                 )
             }
@@ -106,7 +193,7 @@ fun VaccineSelectionScreen(
 }
 
 @Composable
-private fun VaccineOption(
+private fun MedicineOption(
     name: String,
     isSelected: Boolean,
     onClick: () -> Unit
@@ -114,23 +201,31 @@ private fun VaccineOption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) Color(0xFFE8F0FE) else Color(0xFFFAFAFA))
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) Primary else Color(0xFFE0E0E0),
+                shape = RoundedCornerShape(8.dp)
+            )
             .clickable { onClick() }
-            .padding(12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Icon(
-            imageVector = if (isSelected) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
-            contentDescription = null,
-            tint = if (isSelected) Primary else Color(0xFFBDBDBD),
-            modifier = Modifier.size(22.dp)
-        )
         Text(
             text = name,
-            fontSize = 16.sp,
+            fontSize = 14.sp,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (isSelected) TextPrimary else TextSecondary
+            color = if (isSelected) Primary else TextPrimary
         )
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = Primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
-

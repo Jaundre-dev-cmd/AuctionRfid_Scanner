@@ -47,6 +47,7 @@ fun ScanScreen(
     onClearManualLocation: () -> Unit,
     scannerReady: Boolean,
     selectedVaccine: String = "",
+    activeModes: List<String> = emptyList(),
     onTriggerScan: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
@@ -64,33 +65,28 @@ fun ScanScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFE9E9E9))) {
 
-        // Vaccine session banner
-        if (selectedVaccine.isNotBlank()) {
+        // Active session modes banner
+        if (selectedVaccine.isNotBlank() || activeModes.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Vaccines,
-                    contentDescription = null,
-                    tint = Primary,
-                    modifier = Modifier.size(18.dp)
-                )
                 Text(
-                    text = "Session vaccine:",
-                    fontSize = 13.sp,
-                    color = TextSecondary
+                    text = "Active:",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    fontWeight = FontWeight.Medium
                 )
-                Text(
-                    text = selectedVaccine,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Primary
-                )
+                if (selectedVaccine.isNotBlank()) {
+                    SessionModeChip(label = selectedVaccine, icon = Icons.Default.Vaccines)
+                }
+                activeModes.forEach { mode ->
+                    SessionModeChip(label = mode)
+                }
             }
             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
         }
@@ -146,7 +142,8 @@ fun ScanScreen(
                 val tag = scannedTags[index]
                 NumberedTagRow(
                     index = index + 1,
-                    tag = tag
+                    tag = tag,
+                    selectedVaccine = selectedVaccine
                 )
             }
             if (scannedTags.isEmpty()) {
@@ -204,11 +201,11 @@ fun ScanScreen(
 
 @Composable
 private fun ScannerReadinessCard(scannerReady: Boolean) {
-    val statusText = if (scannerReady) "Ready to Scan" else "Scanner Not Ready"
+    val statusText = if (scannerReady) "Scanning Active" else "Scanner Standby"
     val statusSubText = if (scannerReady) {
-        "Press the scan button on your device to scan an ear tag"
+        "Press the scan button again to stop scanning"
     } else {
-        "Double-press the scan button on your device to activate"
+        "Press the scan button once to start scanning"
     }
 
     Column(
@@ -262,7 +259,7 @@ private fun formatLocation(lat: Double?, lng: Double?): String? {
 }
 
 @Composable
-private fun NumberedTagRow(index: Int, tag: ScannedTag) {
+private fun NumberedTagRow(index: Int, tag: ScannedTag, selectedVaccine: String = "") {
     val locationText = formatLocation(tag.latitude, tag.longitude)
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -295,6 +292,31 @@ private fun NumberedTagRow(index: Int, tag: ScannedTag) {
                         color = TextPrimary,
                         letterSpacing = 0.5.sp
                     )
+                }
+                if (selectedVaccine.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFFE8F5E9)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Vaccines,
+                                contentDescription = null,
+                                tint = Color(0xFF388E3C),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Vaccinated",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF388E3C)
+                            )
+                        }
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -338,6 +360,35 @@ private fun NumberedTagRow(index: Int, tag: ScannedTag) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SessionModeChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null) {
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        color = androidx.compose.ui.graphics.Color(0xFFE8F0FE)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Primary,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Primary
+            )
         }
     }
 }
