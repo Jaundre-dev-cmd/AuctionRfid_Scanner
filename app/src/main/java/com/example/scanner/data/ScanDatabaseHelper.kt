@@ -8,9 +8,10 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 2
+private const val DB_VERSION = 3
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
+private const val TABLE_MEDICINES = "medicines"
 
 /**
  * A saved "file" / session: one entry per "Save scan" with a list of scans inside.
@@ -51,6 +52,15 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_MEDICINES (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                cached_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -81,6 +91,17 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             } finally {
                 db.endTransaction()
             }
+        }
+        if (oldVersion < 3) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_MEDICINES (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    cached_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
         }
     }
 
@@ -225,5 +246,70 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     fun clearAllScans() {
         writableDatabase.delete(TABLE_SCANS, null, null)
         writableDatabase.delete(TABLE_SESSIONS, null, null)
+    }
+
+    /**
+     * Cache medicines into the local database.
+     * Clears old cache and replaces with new list. Used after fetching from API.
+     */
+    fun cacheMedicines(medicines: List<vet.buffalo.scanner.api.Medicine>) {
+        if (medicines.isEmpty()) return
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_MEDICINES, null, null)
+            val now = System.currentTimeMillis()
+            for (medicine in medicines) {
+                writableDatabase.insert(TABLE_MEDICINES, null, ContentValues().apply {
+                    put("id", medicine.id)
+                    put("name", medicine.name)
+                    put("cached_at", now)
+                })
+            }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    /**
+     * Get all cached medicines from local database.
+     * Returns the cached list even if device has no internet.
+     */
+    fun getCachedMedicines(): List<vet.buffalo.scanner.api.Medicine> {
+        val result = mutableListOf<vet.buffalo.scanner.api.Medicine>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, name
+            FROM $TABLE_MEDICINES
+            ORDER BY name ASC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val nameIdx = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) {
+                result.add(
+                    vet.buffalo.scanner.api.Medicine(
+                        id = cursor.getLong(idIdx),
+                        name = cursor.getString(nameIdx)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Check if medicines cache has any data.
+     * Returns false if cache is empty (first launch or cleared).
+     */
+    fun hasCachedMedicines(): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) as cnt FROM $TABLE_MEDICINES",
+            null
+        ).use { cursor ->
+            cursor.moveToFirst()
+            return cursor.getInt(0) > 0
+        }
     }
 }

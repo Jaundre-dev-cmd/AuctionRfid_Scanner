@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             Text(
                                                 when (selectedSection) {
-                                                    AppSection.HOME -> ""
+                                                    AppSection.HOME -> if (activeFunctions.isEmpty()) "" else "${activeFunctions.size} selected"
                                                     AppSection.VACCINE_SELECTION -> "Vaccine"
                                                     AppSection.VACCINATION -> ""
                                                     AppSection.WEIGHT_IN -> "Weight In"
@@ -445,10 +445,7 @@ class MainActivity : ComponentActivity() {
                                             selectedSection = AppSection.VACCINATION
                                         }
                                     },
-                                    onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
-                                    onUpdateScanner = { triggerManualUpdateCheck() },
-                                    updateStatus = manualUpdateStatus.value,
-                                    isUpdating = manualUpdateInProgress.value
+                                    onOpenMyScans = { selectedSection = AppSection.MY_SCANS }
                                 )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
                                     onNext = { medicine ->
@@ -1176,10 +1173,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HomeMenuScreen(
     onStart: (functions: Set<AppSection>) -> Unit,
-    onOpenMyScans: () -> Unit,
-    onUpdateScanner: () -> Unit,
-    updateStatus: String?,
-    isUpdating: Boolean
+    onOpenMyScans: () -> Unit
 ) {
     val scrollState = rememberScrollState()
     var selected by remember { mutableStateOf(setOf<AppSection>()) }
@@ -1193,16 +1187,6 @@ private fun HomeMenuScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
-
-        Text(
-            text = if (selected.isEmpty()) "Select one or more functions to start a session"
-                   else "${selected.size} ${if (selected.size == 1) "function" else "functions"} selected — tap Start Session",
-            fontSize = 13.sp,
-            color = if (selected.isEmpty()) Color(0xFF9E9E9E) else Primary,
-            fontWeight = if (selected.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1281,38 +1265,6 @@ private fun HomeMenuScreen(
                     fontSize = 15.sp
                 )
             }
-        }
-
-        Button(
-            onClick = onUpdateScanner,
-            enabled = !isUpdating,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (selected.isEmpty()) Primary else Color(0xFF757575)
-            )
-        ) {
-            if (isUpdating) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text("Checking...", color = Color.White, fontWeight = FontWeight.SemiBold)
-            } else {
-                Text("Update Scanner", color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        updateStatus?.let {
-            Text(
-                text = it,
-                color = Color(0xFF424242),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
         }
 
         Text(

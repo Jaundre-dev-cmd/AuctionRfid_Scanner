@@ -15,12 +15,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import vet.buffalo.scanner.api.Medicine
 import vet.buffalo.scanner.api.authApi
+import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
@@ -34,19 +36,39 @@ fun VaccineSelectionScreen(
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val scanDb = remember { ScanDatabaseHelper(context) }
 
     LaunchedEffect(Unit) {
         scope.launch {
+            // Try to load from API first
             try {
                 val response = authApi.getMedicinesList()
                 if (response.isSuccessful) {
-                    medicines = response.body()?.data ?: emptyList()
+                    val apiMedicines = response.body()?.data ?: emptyList()
+                    medicines = apiMedicines
+                    // Cache the fresh medicines
+                    scanDb.cacheMedicines(apiMedicines)
                     errorMessage = null
                 } else {
-                    errorMessage = "Failed to load medicines (${response.code()})"
+                    // API failed, fall back to cache
+                    val cached = scanDb.getCachedMedicines()
+                    medicines = cached
+                    errorMessage = if (cached.isEmpty()) {
+                        "Failed to load medicines (${response.code()})"
+                    } else {
+                        null // Show cached data silently
+                    }
                 }
             } catch (e: Exception) {
-                errorMessage = "No connection — check your internet"
+                // No internet, use cache
+                val cached = scanDb.getCachedMedicines()
+                medicines = cached
+                errorMessage = if (cached.isEmpty()) {
+                    "No connection — offline mode with no cached medicines"
+                } else {
+                    null // Show cached data silently, no error
+                }
             } finally {
                 isLoading = false
             }
@@ -95,7 +117,7 @@ fun VaccineSelectionScreen(
                         Text("Loading medicines...", fontSize = 13.sp, color = TextSecondary)
                     }
                 }
-                errorMessage != null -> {
+                medicines.isEmpty() && errorMessage != null -> {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -105,7 +127,8 @@ fun VaccineSelectionScreen(
                             text = errorMessage ?: "",
                             fontSize = 14.sp,
                             color = Color(0xFFC62828),
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         OutlinedButton(
@@ -116,7 +139,9 @@ fun VaccineSelectionScreen(
                                     try {
                                         val response = authApi.getMedicinesList()
                                         if (response.isSuccessful) {
-                                            medicines = response.body()?.data ?: emptyList()
+                                            val apiMedicines = response.body()?.data ?: emptyList()
+                                            medicines = apiMedicines
+                                            scanDb.cacheMedicines(apiMedicines)
                                             errorMessage = null
                                         } else {
                                             errorMessage = "Failed to load medicines (${response.code()})"
