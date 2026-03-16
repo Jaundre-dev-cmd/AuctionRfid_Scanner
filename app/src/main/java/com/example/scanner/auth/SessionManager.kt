@@ -3,12 +3,15 @@ package vet.buffalo.scanner.auth
 import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
+import vet.buffalo.scanner.api.FirebaseAuthApi
 import vet.buffalo.scanner.api.FirebaseOAuthRequest
+import vet.buffalo.scanner.api.FirebaseSignInRequest
 import vet.buffalo.scanner.api.LoginRequest
 import vet.buffalo.scanner.api.LoginResponse
 import vet.buffalo.scanner.api.TokenHolder
 import vet.buffalo.scanner.api.UserProfile
 import vet.buffalo.scanner.api.authApi
+import vet.buffalo.scanner.api.firebaseAuthApi
 import vet.buffalo.scanner.api.toUserProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -170,6 +173,71 @@ class SessionManager(context: Context) {
         data object Success : LoginResult()
         data object InvalidCredentials : LoginResult()
         data class Error(val message: String) : LoginResult()
+    }
+
+    /**
+     * Login via Firebase REST API (no Google Play Services required).
+     * Calls Firebase Identity Toolkit directly over HTTPS to get a Firebase ID token,
+     * then exchanges it with the Buffalo Analytics backend via /api/firebase-oauth.
+     * Works on any Android device including custom ROMs without Play Services.
+     */
+    suspend fun loginWithFirebaseEmail(email: String, password: String, apiKey: String): LoginResult = withContext(Dispatchers.IO) {
+        if (email.isBlank() || password.isBlank()) {
+            return@withContext LoginResult.Error("Email and password are required")
+        }
+        try {
+            val firebaseResponse = firebaseAuthApi.signInWithEmailPassword(
+                apiKey = apiKey,
+                body = FirebaseSignInRequest(email = email.trim(), password = password)
+            )
+            val firebaseIdToken = when {
+                !firebaseResponse.isSuccessful -> {
+                    val errorMsg = firebaseResponse.body()?.error?.message
+                        ?: "Firebase sign-in failed (${firebaseResponse.code()})"
+                    val friendly = when {
+                        errorMsg.contains("INVALID_PASSWORD", ignoreCase = true) ||
+                        errorMsg.contains("EMAIL_NOT_FOUND", ignoreCase = true) ||
+                        errorMsg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) -> return@withContext LoginResult.InvalidCredentials
+                        errorMsg.contains("TOO_MANY_ATTEMPTS", ignoreCase = true) -> return@withContext LoginResult.Error("Too many attempts. Try again later.")
+                        else -> return@withContext LoginResult.Error(errorMsg)
+                    }
+                    friendly
+                }
+                firebaseResponse.body()?.idToken.isNullOrBlank() -> {
+                    return@withContext LoginResult.Error("No token returned from Firebase")
+                }
+                else -> firebaseResponse.body()!!.idToken!!
+            }
+
+            // Exchange Firebase ID token for Buffalo Analytics app JWT
+            val oauthResponse = authApi.firebaseOAuth(FirebaseOAuthRequest(idToken = firebaseIdToken))
+            when (oauthResponse.code()) {
+                200 -> {
+                    val body = oauthResponse.body()
+                    val raw = body?.token?.takeIf { it.isNotBlank() }
+                        ?: body?.access_token?.takeIf { it.isNotBlank() }
+                        ?: body?.accessToken?.takeIf { it.isNotBlank() }
+                    if (!raw.isNullOrBlank()) {
+                        saveToken(normalizeBearerToken(raw))
+                        saveEmail(email.trim())
+                        body?.user?.toUserProfile()?.let { saveProfile(it) }
+                        LoginResult.Success
+                    } else {
+                        LoginResult.Error("No app token in response")
+                    }
+                }
+                401 -> LoginResult.InvalidCredentials
+                else -> LoginResult.Error("Server error (${oauthResponse.code()})")
+            }
+        } catch (e: UnknownHostException) {
+            LoginResult.Error("Cannot reach server. Check internet connection.")
+        } catch (e: SocketTimeoutException) {
+            LoginResult.Error("Request timed out. Try again.")
+        } catch (e: IOException) {
+            LoginResult.Error(e.message?.takeIf { it.isNotBlank() } ?: "Network error")
+        } catch (e: Exception) {
+            LoginResult.Error(e.message ?: "Something went wrong")
+        }
     }
 
     suspend fun login(email: String, password: String): LoginResult = withContext(Dispatchers.IO) {

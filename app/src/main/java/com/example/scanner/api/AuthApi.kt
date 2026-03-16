@@ -8,6 +8,33 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
 
+// ── Firebase Identity Toolkit REST API (no Play Services required) ──────────
+
+data class FirebaseSignInRequest(
+    val email: String,
+    val password: String,
+    val returnSecureToken: Boolean = true
+)
+
+data class FirebaseSignInResponse(
+    val idToken: String?,
+    val email: String?,
+    val refreshToken: String?,
+    val expiresIn: String?,
+    val localId: String?,
+    val error: FirebaseErrorWrapper? = null
+)
+
+data class FirebaseErrorWrapper(val code: Int?, val message: String?, val errors: List<Any>? = null)
+
+interface FirebaseAuthApi {
+    @POST("accounts:signInWithPassword")
+    suspend fun signInWithEmailPassword(
+        @Query("key") apiKey: String,
+        @Body body: FirebaseSignInRequest
+    ): Response<FirebaseSignInResponse>
+}
+
 /** Request body for POST /auth/login */
 data class LoginRequest(
     val email: String,
@@ -69,6 +96,16 @@ data class ScannerVersionResponse(
     val file: ScannerVersionFile? get() = data?.file
 }
 
+/**
+ * Extra data stored in the server's `json` column on the scan-tags buffer table.
+ * Sent as the `"json"` field in each bulk-scan tag entry.
+ */
+data class TagJsonData(
+    @SerializedName("weight")            val weight: Double? = null,
+    @SerializedName("unit")              val unit: String? = null,
+    @SerializedName("visual_tag_number") val visualTagNumber: String? = null
+)
+
 /** A single tag entry for POST /scan-tags/bulk-scan */
 data class BulkScanTag(
     @SerializedName("user_id")          val userId: Long?,
@@ -79,7 +116,13 @@ data class BulkScanTag(
     @SerializedName("scanned_at")       val scannedAt: String,
     @SerializedName("fingerprint")      val fingerprint: String,
     @SerializedName("fingerprint_hash") val fingerprintHash: String,
-    @SerializedName("package_uuid_b64") val packageUuidB64: String? = null
+    @SerializedName("package_uuid_b64") val packageUuidB64: String? = null,
+    /**
+     * Stored in the server's `json` column as a JSON-encoded STRING (PHP expects ?string).
+     * Contains weight and printed tag number. Null when neither is recorded.
+     * Example value: "{\"weight\":450.5,\"unit\":\"kg\",\"visual_tag_number\":\"65\"}"
+     */
+    @SerializedName("json")             val json: String? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */

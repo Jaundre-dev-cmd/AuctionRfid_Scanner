@@ -40,6 +40,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import vet.buffalo.scanner.R
 import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.auth.getFirebaseIdTokenFromResult
@@ -105,6 +107,11 @@ fun LoginScreen(
     val context = LocalContext.current
     val activity = context.findActivity()
     val scope = rememberCoroutineScope()
+    // Google Sign-In only works when Google Play Services is available (not on custom RFID ROMs)
+    val googlePlayAvailable = remember {
+        GoogleApiAvailability.getInstance()
+            .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+    }
 
     val googleSignInLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -394,24 +401,22 @@ fun LoginScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Continue with Google — uses Firebase Auth + api.buffalo.vet/api/firebase-oauth
+                // Continue with Google — only shown when Google Play Services is available
+                if (!googlePlayAvailable) return@Column
+
                 OutlinedButton(
                     onClick = {
-                        val webClientId = getGoogleWebClientId(context)
-                        if (webClientId.isBlank()) {
-                            errorMessage = "Google Sign-In is not configured. Add app/google-services.json for vet.buffalo.scanner, then rebuild."
+                        if (activity == null) {
+                            errorMessage = "Cannot start Google sign-in from this screen."
                             return@OutlinedButton
                         }
-                if (activity == null) {
-                    errorMessage = "Cannot start Google sign-in from this screen context."
-                    return@OutlinedButton
-                }
-                        val intent = activity?.let { getGoogleSignInIntent(it) }
+                        val intent = getGoogleSignInIntent(activity)
                         if (intent != null) {
                             errorMessage = null
+                            isLoading = true
                             googleSignInLauncher.launch(intent)
                         } else {
-                            errorMessage = "Google Sign-In not available. Check FIREBASE_SETUP.md."
+                            errorMessage = "Google Sign-In not available — check your Firebase configuration."
                         }
                     },
                     modifier = Modifier

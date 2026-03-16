@@ -1,349 +1,230 @@
 package vet.buffalo.scanner.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vet.buffalo.scanner.ScannedTag
 import vet.buffalo.scanner.data.ScanSession
-import vet.buffalo.scanner.ui.theme.CardBackground
+import vet.buffalo.scanner.data.ScanTableRow
 import vet.buffalo.scanner.ui.theme.Primary
-import vet.buffalo.scanner.ui.theme.Surface
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+// ── Column widths ─────────────────────────────────────────────────────────────
+private val COL_NUM     = 36.dp
+private val COL_TAG     = 60.dp
+private val COL_RFID    = 150.dp
+private val COL_VACCINE = 100.dp
+private val COL_WEIGHT  = 68.dp
+private val COL_LAT     = 108.dp
+private val COL_LNG     = 108.dp
+private val COL_DATE    = 110.dp
+
+private val HEADER_BG   = Color(0xFF1A237E)
+private val ROW_ODD     = Color.White
+private val ROW_EVEN    = Color(0xFFF5F5F5)
+private val DIVIDER_CLR = Color(0xFFDDDDDD)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MyScansScreen(
-    sessions: List<ScanSession>,
-    selectedSessionId: String?,
-    scansInSelected: List<ScannedTag>,
-    onSessionClick: (String) -> Unit,
-    onBackFromSession: () -> Unit,
+    allScans: List<ScanTableRow> = emptyList(),
+    // kept for compat / export
+    sessions: List<ScanSession> = emptyList(),
+    selectedSessionId: String? = null,
+    scansInSelected: List<ScannedTag> = emptyList(),
+    onSessionClick: (String) -> Unit = {},
+    onBackFromSession: () -> Unit = {},
     onExportSession: (String) -> Unit = {},
     onExtractAllFiles: () -> Unit = {}
 ) {
-    Column(
+    val hScroll = rememberScrollState()
+
+    if (allScans.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "No saved scans yet.\nStart a session and tap Save.",
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                fontSize = 14.sp,
+                lineHeight = 22.sp
+            )
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(Color(0xFFEEEEEE))) {
+
+        // ── Summary bar ──────────────────────────────────────────────────────
+        Surface(color = Color.White, shadowElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "${allScans.size} record${if (allScans.size == 1) "" else "s"} · ${sessions.size} session${if (sessions.size == 1) "" else "s"}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+                Text("← scroll →", fontSize = 11.sp, color = TextSecondary)
+            }
+        }
+
+        // ── Table ────────────────────────────────────────────────────────────
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+
+            stickyHeader {
+                TableHeader(hScroll)
+            }
+
+            itemsIndexed(allScans, key = { _, row -> row.scan.id }) { idx, row ->
+                TableRow(
+                    rowNum  = idx + 1,
+                    row     = row,
+                    isEven  = idx % 2 == 1,
+                    hScroll = hScroll
+                )
+                HorizontalDivider(color = DIVIDER_CLR, thickness = 0.5.dp)
+            }
+        }
+    }
+}
+
+// ── Header ────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun TableHeader(hScroll: ScrollState) {
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .background(Surface)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .horizontalScroll(hScroll)
+            .background(HEADER_BG)
+            .fillMaxWidth()
     ) {
-        if (selectedSessionId != null) {
-            // Opened a file: show back button and list of scans inside
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBackFromSession) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Back to files",
-                        tint = Primary
-                    )
-                }
-                Text(
-                    text = "Scans in this file",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            if (scansInSelected.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No scans in this file.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                Text(
-                    text = "${scansInSelected.size} tag${if (scansInSelected.size == 1) "" else "s"}",
-                    fontSize = 14.sp,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(scansInSelected, key = { it.id }) { tag ->
-                        SavedScanRow(tag = tag)
-                    }
-                }
-            }
-        } else {
-            // File list: show saved sessions (files)
-            if (sessions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No saved files yet.\nScan ear tags in Vaccination, then tap \"Save scan\" to create a file here.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                Text(
-                    text = "${sessions.size} file${if (sessions.size == 1) "" else "s"}",
-                    fontSize = 14.sp,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(sessions, key = { it.id }) { session ->
-                        SessionFileRow(
-                            session = session,
-                            onClick = { onSessionClick(session.id) },
-                            onExport = { onExportSession(session.id) }
-                        )
-                    }
-                }
-            }
-        }
+        HCell("#",        COL_NUM)
+        HCell("Tag #",    COL_TAG)
+        HCell("RFID",     COL_RFID)
+        HCell("Vaccine",  COL_VACCINE)
+        HCell("Weight",   COL_WEIGHT)
+        HCell("Latitude", COL_LAT)
+        HCell("Longit.",  COL_LNG)
+        HCell("Date/Time",COL_DATE)
     }
 }
 
 @Composable
-private fun SessionFileRow(
-    session: ScanSession,
-    onClick: () -> Unit,
-    onExport: () -> Unit = {}
+private fun HCell(label: String, width: Dp) {
+    Text(
+        text     = label.uppercase(),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        color    = Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .width(width)
+            .padding(horizontal = 6.dp, vertical = 10.dp)
+    )
+}
+
+// ── Data row ──────────────────────────────────────────────────────────────────
+
+@Composable
+private fun TableRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll: ScrollState) {
+    val tag = row.scan
+    Row(
+        modifier = Modifier
+            .horizontalScroll(hScroll)
+            .background(if (isEven) ROW_EVEN else ROW_ODD),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // #
+        DCell(rowNum.toString(),  COL_NUM,     muted = true, center = true)
+        // Printed tag #
+        DCell(
+            tag.visualTagNumber ?: "—",
+            COL_TAG,
+            bold = !tag.visualTagNumber.isNullOrBlank(),
+            color = if (!tag.visualTagNumber.isNullOrBlank()) TextPrimary else TextSecondary
+        )
+        // RFID
+        DCell(tag.tagId, COL_RFID, mono = true, size = 11.sp)
+        // Vaccine
+        DCell(
+            row.vaccineName ?: "—",
+            COL_VACCINE,
+            color = if (row.vaccineName != null) Color(0xFF388E3C) else TextSecondary
+        )
+        // Weight
+        DCell(
+            tag.weight?.let { "%.1f kg".format(it) } ?: "—",
+            COL_WEIGHT,
+            center = true,
+            color  = if (tag.weight != null) Color(0xFFE65100) else TextSecondary
+        )
+        // Latitude
+        DCell(tag.latitude?.let  { "%.6f".format(it) } ?: "—", COL_LAT, mono = true, size = 11.sp)
+        // Longitude
+        DCell(tag.longitude?.let { "%.6f".format(it) } ?: "—", COL_LNG, mono = true, size = 11.sp)
+        // Date/time — show scan time, grouped by session date
+        DCell(formatDateTime(tag.timestamp), COL_DATE, size = 11.sp)
+    }
+}
+
+@Composable
+private fun DCell(
+    text   : String,
+    width  : Dp,
+    bold   : Boolean = false,
+    mono   : Boolean = false,
+    muted  : Boolean = false,
+    center : Boolean = false,
+    color  : Color   = Color.Unspecified,
+    size   : androidx.compose.ui.unit.TextUnit = 12.sp
 ) {
-    val dateText = formatSessionDate(session.createdAt)
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = CardBackground),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFFE3F2FD)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Description,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(12.dp)
-                        .size(28.dp),
-                    tint = Primary
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = session.name,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = dateText,
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                    Text(
-                        text = "${session.scanCount} tag${if (session.scanCount == 1) "" else "s"}",
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                }
-            }
-            IconButton(
-                onClick = { onExport() },
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Download,
-                    contentDescription = "Export to USB",
-                    tint = Primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
+    Text(
+        text       = text,
+        fontSize   = size,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        fontFamily = if (mono) FontFamily.Monospace else null,
+        color      = when {
+            color != Color.Unspecified -> color
+            muted -> TextSecondary
+            else  -> TextPrimary
+        },
+        maxLines   = 1,
+        overflow   = TextOverflow.Ellipsis,
+        textAlign  = if (center) TextAlign.Center else TextAlign.Start,
+        modifier   = Modifier
+            .width(width)
+            .padding(horizontal = 6.dp, vertical = 9.dp)
+    )
 }
 
-@Composable
-private fun SavedScanRow(tag: ScannedTag) {
-    val locationText = formatLocation(tag.latitude, tag.longitude)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = CardBackground),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "RFID ID",
-                        fontSize = 12.sp,
-                        color = Primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formatTagIdForDisplay(tag.tagId),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        letterSpacing = 0.5.sp
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFFF0F0F0)
-                ) {
-                    Text(
-                        text = "EAR TAG",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AccessTime,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = TextSecondary
-                    )
-                    Text(
-                        text = formatScanTime(tag.timestamp),
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                }
-                if (locationText != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = TextSecondary
-                        )
-                        Text(
-                            text = locationText,
-                            fontSize = 11.sp,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
-private fun formatSessionDate(timestamp: Long): String {
-    if (timestamp == 0L) return "Previous scans"
-    return SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(timestamp))
-}
-
-private fun formatTagIdForDisplay(tagId: String): String {
-    val digits = tagId.replace(" ", "").filter { it.isDigit() }
-    if (digits.length < 4) return digits.ifEmpty { tagId }
-    return when {
-        digits.length >= 12 -> "${digits.take(3)} ${digits.drop(3).take(6)} ${digits.drop(9)}"
-        digits.length >= 9 -> "${digits.take(3)} ${digits.drop(3).take(6)} ${digits.drop(9)}"
-        digits.length >= 6 -> "${digits.take(3)} ${digits.drop(3)}"
-        else -> "${digits.take(3)} ${digits.drop(3)}"
-    }
-}
-
-private fun formatScanTime(timestamp: Long): String {
-    val date = Date(timestamp)
-    val today = Date()
-    val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-    return if (dayFormat.format(date) == dayFormat.format(today)) {
-        "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
-    } else {
-        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(date)
-    }
-}
-
-private fun formatLocation(lat: Double?, lng: Double?): String? {
-    if (lat == null || lng == null) return null
-    return "%.5f, %.5f".format(lat, lng)
-}
+private fun formatDateTime(ts: Long): String =
+    SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(ts))

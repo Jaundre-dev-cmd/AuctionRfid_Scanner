@@ -8,19 +8,27 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 3
+private const val DB_VERSION = 6
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
 
+/** A single row in the combined "My Scans" table — scan data + session context. */
+data class ScanTableRow(
+    val scan: ScannedTag,
+    val sessionDate: Long,
+    val vaccineName: String?
+)
+
 /**
- * A saved "file" / session: one entry per "Save scan" with a list of scans inside.
+ * A saved session: one entry per "Save scan" with a list of scans inside.
  */
 data class ScanSession(
     val id: String,
     val name: String,
     val createdAt: Long,
-    val scanCount: Int
+    val scanCount: Int,
+    val vaccineName: String? = null
 )
 
 /**
@@ -35,7 +43,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             CREATE TABLE $TABLE_SESSIONS (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                vaccine_name TEXT
             )
             """.trimIndent()
         )
@@ -48,6 +57,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 timestamp INTEGER NOT NULL,
                 latitude REAL,
                 longitude REAL,
+                weight REAL,
+                visual_tag_number TEXT,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -103,13 +114,88 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 """.trimIndent()
             )
         }
+        if (oldVersion < 4) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN weight REAL")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 5) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN visual_tag_number TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 6) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SESSIONS ADD COLUMN vaccine_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+    }
+
+    /**
+     * Creates a new session immediately and returns its ID.
+     * Used for auto-save: a session is created on the first scan, then scans are inserted one by one.
+     */
+    fun createSession(name: String, vaccineName: String? = null): String {
+        val sessionId = UUID.randomUUID().toString()
+        writableDatabase.insert(TABLE_SESSIONS, null, ContentValues().apply {
+            put("id", sessionId)
+            put("name", name)
+            put("created_at", System.currentTimeMillis())
+            if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
+        })
+        return sessionId
+    }
+
+    /**
+     * Inserts (or replaces) a single scan row into an existing session.
+     * Safe to call multiple times with the same scan.id — uses CONFLICT_REPLACE.
+     */
+    fun insertScan(sessionId: String, scan: ScannedTag) {
+        writableDatabase.insertWithOnConflict(
+            TABLE_SCANS, null,
+            ContentValues().apply {
+                put("id", scan.id)
+                put("session_id", sessionId)
+                put("tag_id", scan.tagId)
+                put("timestamp", scan.timestamp)
+                if (scan.latitude != null) put("latitude", scan.latitude) else putNull("latitude")
+                if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
+                if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
+                if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    /**
+     * Updates weight, visual_tag_number, latitude and longitude for an existing scan row.
+     * Used when the user edits a tag after it was already inserted.
+     */
+    fun updateScan(scan: ScannedTag) {
+        writableDatabase.update(
+            TABLE_SCANS,
+            ContentValues().apply {
+                if (scan.latitude != null) put("latitude", scan.latitude) else putNull("latitude")
+                if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
+                if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
+                if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
+            },
+            "id = ?",
+            arrayOf(scan.id)
+        )
     }
 
     /**
      * Creates a new session (file) and saves the given scans into it.
      * Use this when the user taps "Save scan" – each save is one file.
      */
-    fun saveNewSessionWithScans(sessionName: String, scans: List<ScannedTag>) {
+    fun saveNewSessionWithScans(sessionName: String, scans: List<ScannedTag>, vaccineName: String? = null) {
         if (scans.isEmpty()) return
         val sessionId = UUID.randomUUID().toString()
         val createdAt = System.currentTimeMillis()
@@ -119,6 +205,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 put("id", sessionId)
                 put("name", sessionName)
                 put("created_at", createdAt)
+                if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
             })
             for (scan in scans) {
                 val values = ContentValues().apply {
@@ -128,6 +215,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                     put("timestamp", scan.timestamp)
                     if (scan.latitude != null) put("latitude", scan.latitude) else putNull("latitude")
                     if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
+                    if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
+                    if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
                 }
                 writableDatabase.insertWithOnConflict(TABLE_SCANS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -137,12 +226,12 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
-    /** All sessions (files), newest first. */
+    /** All sessions, newest first. */
     fun getAllSessionsNewestFirst(): List<ScanSession> {
         val result = mutableListOf<ScanSession>()
         readableDatabase.rawQuery(
             """
-            SELECT s.id, s.name, s.created_at, COUNT(c.id) AS cnt
+            SELECT s.id, s.name, s.created_at, s.vaccine_name, COUNT(c.id) AS cnt
             FROM $TABLE_SESSIONS s
             LEFT JOIN $TABLE_SCANS c ON c.session_id = s.id
             GROUP BY s.id
@@ -154,13 +243,15 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val nameIdx = cursor.getColumnIndexOrThrow("name")
             val createdIdx = cursor.getColumnIndexOrThrow("created_at")
             val cntIdx = cursor.getColumnIndexOrThrow("cnt")
+            val vaccineIdx = cursor.getColumnIndex("vaccine_name")
             while (cursor.moveToNext()) {
                 result.add(
                     ScanSession(
                         id = cursor.getString(idIdx),
                         name = cursor.getString(nameIdx),
                         createdAt = cursor.getLong(createdIdx),
-                        scanCount = cursor.getInt(cntIdx)
+                        scanCount = cursor.getInt(cntIdx),
+                        vaccineName = if (vaccineIdx < 0 || cursor.isNull(vaccineIdx)) null else cursor.getString(vaccineIdx)
                     )
                 )
             }
@@ -173,7 +264,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
@@ -185,16 +276,22 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val tsIdx = cursor.getColumnIndexOrThrow("timestamp")
             val latIdx = cursor.getColumnIndexOrThrow("latitude")
             val lngIdx = cursor.getColumnIndexOrThrow("longitude")
+            val weightIdx = cursor.getColumnIndex("weight")
+            val visualIdx = cursor.getColumnIndex("visual_tag_number")
             while (cursor.moveToNext()) {
                 val lat = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
                 val lng = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
+                val wt = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx)
+                val visual = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx)
                 result.add(
                     ScannedTag(
                         id = cursor.getString(idIdx),
                         tagId = cursor.getString(tagIdIdx),
                         timestamp = cursor.getLong(tsIdx),
                         latitude = lat,
-                        longitude = lng
+                        longitude = lng,
+                        weight = wt,
+                        visualTagNumber = visual
                     )
                 )
             }
@@ -214,7 +311,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         if (DB_VERSION >= 2) {
             readableDatabase.rawQuery(
                 """
-                SELECT id, tag_id, timestamp, latitude, longitude
+                SELECT id, tag_id, timestamp, latitude, longitude, weight
                 FROM $TABLE_SCANS
                 ORDER BY timestamp DESC
                 """.trimIndent(),
@@ -225,16 +322,19 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 val tsIdx = cursor.getColumnIndexOrThrow("timestamp")
                 val latIdx = cursor.getColumnIndexOrThrow("latitude")
                 val lngIdx = cursor.getColumnIndexOrThrow("longitude")
+                val weightIdx = cursor.getColumnIndex("weight")
                 while (cursor.moveToNext()) {
                     val lat = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
                     val lng = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
+                    val wt = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx)
                     result.add(
                         ScannedTag(
                             id = cursor.getString(idIdx),
                             tagId = cursor.getString(tagIdIdx),
                             timestamp = cursor.getLong(tsIdx),
                             latitude = lat,
-                            longitude = lng
+                            longitude = lng,
+                            weight = wt
                         )
                     )
                 }
@@ -246,6 +346,60 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     fun clearAllScans() {
         writableDatabase.delete(TABLE_SCANS, null, null)
         writableDatabase.delete(TABLE_SESSIONS, null, null)
+    }
+
+    /**
+     * All scans across every session, newest first — with session context (date, vaccine).
+     * Used by the combined "My Scans" table view.
+     */
+    fun getAllScansFlat(): List<ScanTableRow> {
+        val result = mutableListOf<ScanTableRow>()
+        readableDatabase.rawQuery(
+            """
+            SELECT
+                c.id, c.tag_id, c.timestamp, c.latitude, c.longitude,
+                c.weight, c.visual_tag_number,
+                s.created_at AS sess_created,
+                s.vaccine_name
+            FROM $TABLE_SCANS c
+            JOIN $TABLE_SESSIONS s ON s.id = c.session_id
+            ORDER BY c.timestamp DESC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            val idIdx       = cursor.getColumnIndexOrThrow("id")
+            val tagIdx      = cursor.getColumnIndexOrThrow("tag_id")
+            val tsIdx       = cursor.getColumnIndexOrThrow("timestamp")
+            val latIdx      = cursor.getColumnIndexOrThrow("latitude")
+            val lngIdx      = cursor.getColumnIndexOrThrow("longitude")
+            val weightIdx   = cursor.getColumnIndex("weight")
+            val visualIdx   = cursor.getColumnIndex("visual_tag_number")
+            val sessDateIdx = cursor.getColumnIndexOrThrow("sess_created")
+            val vaccIdx     = cursor.getColumnIndex("vaccine_name")
+            while (cursor.moveToNext()) {
+                val lat    = if (cursor.isNull(latIdx))                          null else cursor.getDouble(latIdx)
+                val lng    = if (cursor.isNull(lngIdx))                          null else cursor.getDouble(lngIdx)
+                val wt     = if (weightIdx < 0 || cursor.isNull(weightIdx))      null else cursor.getDouble(weightIdx)
+                val visual = if (visualIdx < 0 || cursor.isNull(visualIdx))      null else cursor.getString(visualIdx)
+                val vacc   = if (vaccIdx < 0   || cursor.isNull(vaccIdx))        null else cursor.getString(vaccIdx)
+                result.add(
+                    ScanTableRow(
+                        scan = ScannedTag(
+                            id = cursor.getString(idIdx),
+                            tagId = cursor.getString(tagIdx),
+                            timestamp = cursor.getLong(tsIdx),
+                            latitude = lat,
+                            longitude = lng,
+                            weight = wt,
+                            visualTagNumber = visual
+                        ),
+                        sessionDate = cursor.getLong(sessDateIdx),
+                        vaccineName = vacc
+                    )
+                )
+            }
+        }
+        return result
     }
 
     /**

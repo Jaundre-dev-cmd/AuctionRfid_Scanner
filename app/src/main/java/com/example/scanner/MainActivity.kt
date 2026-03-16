@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MonitorWeight
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Wifi
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.data.ScanExporter
@@ -79,6 +81,8 @@ import vet.buffalo.scanner.screens.ProfileScreen
 import vet.buffalo.scanner.screens.MyScansScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
+import vet.buffalo.scanner.screens.AddTagDialog
+import vet.buffalo.scanner.screens.WeightEntryDialog
 import vet.buffalo.scanner.screens.WeightInScreen
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
@@ -89,7 +93,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MOVEMENT, MY_SCANS }
+private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MOVEMENT, MY_SCANS, ADD_TAG }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -102,12 +106,19 @@ private fun isScannerArmedAndReady(status: String, isArmed: Boolean): Boolean {
     return isArmed && isScannerReady(status)
 }
 
+enum class SyncStatus { PENDING, SYNCED, FAILED }
+
 data class ScannedTag(
     val id: String,
     val tagId: String,
     val timestamp: Long = System.currentTimeMillis(),
     val latitude: Double? = null,
-    val longitude: Double? = null
+    val longitude: Double? = null,
+    val weight: Double? = null,
+    /** The short number printed/laser-etched on the physical ear tag (e.g. "5"). Separate from the RFID electronic number. */
+    val visualTagNumber: String? = null,
+    /** Whether this tag has been successfully uploaded to the server buffer table. */
+    val syncStatus: SyncStatus = SyncStatus.PENDING
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,12 +127,14 @@ class MainActivity : ComponentActivity() {
     private val scannedTags = mutableStateListOf<ScannedTag>()
     /** OTA update info — non-null when an update is available. */
     private val updateInfo = mutableStateOf<vet.buffalo.scanner.update.UpdateInfo?>(null)
-    /** Saved sessions (files) for the "My Scans" list. */
+    /** Saved sessions for the export list. */
     private val savedSessionsForDisplay = mutableStateListOf<ScanSession>()
-    /** Scans inside the currently opened session (file). */
+    /** Scans inside a specific session (kept for compat). */
     private val savedScansForDisplay = mutableStateListOf<ScannedTag>()
-    /** Which session is open in My Scans (null = showing session list). */
+    /** Which session is open (kept for compat). */
     private val selectedSessionId = mutableStateOf<String?>(null)
+    /** All scans across all sessions — used by the combined table view. */
+    private val allScansFlat = mutableStateListOf<vet.buffalo.scanner.data.ScanTableRow>()
     private lateinit var scanDb: ScanDatabaseHelper
     private val serialStatusState = mutableStateOf("Opening serial…")
     private val continuousScanState = mutableStateOf(false)
@@ -161,8 +174,23 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
     private var hasTriggeredAutoUpdate = false
+    private var lastUpdateCheckWasOffline = false
     private val manualUpdateStatus = mutableStateOf<String?>(null)
     private val manualUpdateInProgress = mutableStateOf(false)
+    /** Non-null when a Weight In dialog should be shown for a freshly scanned tag. */
+    private val pendingWeightTag = mutableStateOf<ScannedTag?>(null)
+    /** True when Weight In is active — set from setContent so addTag can check it. */
+    private val weightInActive = mutableStateOf(false)
+    /** Non-null (tag id) when an Add Tag dialog should be shown for a freshly scanned tag. */
+    private val pendingAddTagId = mutableStateOf<String?>(null)
+    /** True when Add Tag mode is active. */
+    private val addTagModeActive = mutableStateOf(false)
+    /** The currently selected vaccine name (class-level so syncTagImmediately can read it). */
+    private val selectedVaccine = mutableStateOf("")
+    /** The currently selected medicine id (class-level so syncTagImmediately can read it). */
+    private val selectedMedicineId = mutableStateOf<Long?>(null)
+    /** ID of the active local DB session. Null = no session yet; reset when user closes the session. */
+    private val activeSessionId = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -215,28 +243,7 @@ class MainActivity : ComponentActivity() {
         SessionManager(this)
 
         // Check for OTA update in background on startup
-        val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
-        kotlinx.coroutines.MainScope().launch {
-            val info = vet.buffalo.scanner.update.OtaUpdateManager.checkForUpdate(currentVersion)
-            if (info?.isUpdateAvailable == true) {
-                updateInfo.value = info
-                Log.d(TAG_LOCATION, "Update available: ${info.latestVersion}")
-                // Only auto-download if we haven't already tried this version.
-                // This prevents an infinite install loop when the APK on the server
-                // has the wrong versionCode and Android keeps "installing" the same version.
-                val prefs = getSharedPreferences("ota_prefs", Context.MODE_PRIVATE)
-                val lastAttempted = prefs.getString("last_attempted_version", "")
-                if (!hasTriggeredAutoUpdate && lastAttempted != info.latestVersion) {
-                    hasTriggeredAutoUpdate = true
-                    prefs.edit().putString("last_attempted_version", info.latestVersion).apply()
-                    vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
-                }
-            } else {
-                // Successfully on latest version — clear the attempted flag
-                val prefs = getSharedPreferences("ota_prefs", Context.MODE_PRIVATE)
-                prefs.edit().remove("last_attempted_version").apply()
-            }
-        }
+        triggerAutoUpdateCheck()
 
         rfidSerial = RfidSerial(
             onTag = { addTag(it) },
@@ -265,10 +272,19 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val sessionManager = remember(context) { SessionManager(context.applicationContext) }
                 var selectedSection by remember { mutableStateOf(AppSection.HOME) }
-                var selectedVaccine by remember { mutableStateOf("") }
-                var selectedMedicineId by remember { mutableStateOf<Long?>(null) }
+                // selectedVaccine / selectedMedicineId are class-level mutableStateOf — read below with .value
                 var activeFunctions by remember { mutableStateOf(setOf<AppSection>()) }
-                var showLoginScreen by remember { mutableStateOf(false) }
+                // Sync Weight In / Add Tag active states so addTag() can check them
+                SideEffect {
+                    val inScanScreen = selectedSection == AppSection.VACCINATION
+                    weightInActive.value = AppSection.WEIGHT_IN in activeFunctions && inScanScreen
+                    addTagModeActive.value = AppSection.ADD_TAG in activeFunctions && inScanScreen
+                }
+                // Declared here so they're accessible from both the ScanScreen call and the dialogs below
+                var showManualAddDialog by remember { mutableStateOf(false) }
+                var editingTag by remember { mutableStateOf<ScannedTag?>(null) }
+                // Show login screen on startup if the user is not yet logged in
+                var showLoginScreen by remember { mutableStateOf(!sessionManager.isLoggedIn()) }
                 val locationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
@@ -329,6 +345,7 @@ class MainActivity : ComponentActivity() {
                                                     AppSection.WEIGHT_IN -> "Weight In"
                                                     AppSection.MOVEMENT -> "Animal Movement"
                                                     AppSection.MY_SCANS -> "My Scans"
+                                                    AppSection.ADD_TAG -> "Add Tag"
                                                 },
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 18.sp,
@@ -449,89 +466,31 @@ class MainActivity : ComponentActivity() {
                                 )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
                                     onNext = { medicine ->
-                                        selectedVaccine = medicine.name
-                                        selectedMedicineId = medicine.id
+                                        selectedVaccine.value = medicine.name
+                                        selectedMedicineId.value = medicine.id
                                         selectedSection = AppSection.VACCINATION
                                     }
                                 )
                                 AppSection.VACCINATION -> ScanScreen(
-                                    selectedVaccine = selectedVaccine,
+                                    selectedVaccine = selectedVaccine.value,
                                     activeModes = activeFunctions
                                         .filter { it != AppSection.VACCINATION }
                                         .mapNotNull { section ->
                                             when (section) {
                                                 AppSection.WEIGHT_IN -> "Weight In"
                                                 AppSection.MOVEMENT -> "Movement"
+                                                AppSection.ADD_TAG -> "Add Tag"
                                                 else -> null
                                             }
                                         },
+                                    onManualAddTag = if (AppSection.ADD_TAG in activeFunctions) {
+                                        { showManualAddDialog = true }
+                                    } else null,
                                     scannedTags = scannedTags,
-                                    onClearTags = { scannedTags.clear() },
-                                    onSaveScan = {
-                                        val list = scannedTags.toList()
-                                        if (list.isEmpty()) {
-                                            Toast.makeText(this@MainActivity, "No tags to save", Toast.LENGTH_SHORT).show()
-                                            return@ScanScreen
-                                        }
-                                        // Save locally first
-                                        try {
-                                            if (!::scanDb.isInitialized) {
-                                                Toast.makeText(this@MainActivity, "Database not ready", Toast.LENGTH_SHORT).show()
-                                                return@ScanScreen
-                                            }
-                                            val name = java.text.SimpleDateFormat("'Scan' d MMM yyyy, h:mm a", java.util.Locale.getDefault()).format(Date())
-                                            scanDb.saveNewSessionWithScans(name, list)
-                                            Toast.makeText(this@MainActivity, "Saved locally — uploading...", Toast.LENGTH_SHORT).show()
-                                            scannedTags.clear()
-                                        } catch (e: Exception) {
-                                            Log.e(TAG_LOCATION, "Local save failed", e)
-                                            Toast.makeText(this@MainActivity, "Save failed: ${e.message ?: "unknown error"}", Toast.LENGTH_LONG).show()
-                                            return@ScanScreen
-                                        }
-                                        // Upload to buffer table via bulk-scan API
-                                        val tagsSnapshot = list
-                                        val medicineIdSnapshot = selectedMedicineId
-                                        kotlinx.coroutines.MainScope().launch {
-                                            try {
-                                                val (fingerprint, fingerprintHash) = DeviceFingerprint.get(this@MainActivity)
-                                                val userId = sessionManager.getProfile()?.id
-                                                val isoFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
-                                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                                }
-                                                val bulkTags = tagsSnapshot.map { tag ->
-                                                    vet.buffalo.scanner.api.BulkScanTag(
-                                                        userId = userId,
-                                                        tagNumber = tag.tagId.replace(" ", ""),
-                                                        latitude = tag.latitude?.let { "%.12f".format(it).toDouble() },
-                                                        longitude = tag.longitude?.let { "%.12f".format(it).toDouble() },
-                                                        synced = false,
-                                                        scannedAt = isoFormat.format(java.util.Date(tag.timestamp)),
-                                                        fingerprint = fingerprint,
-                                                        fingerprintHash = fingerprintHash,
-                                                        packageUuidB64 = medicineIdSnapshot?.let {
-                                                            android.util.Base64.encodeToString(
-                                                                it.toString().toByteArray(),
-                                                                android.util.Base64.NO_WRAP
-                                                            )
-                                                        }
-                                                    )
-                                                }
-                                                val response = vet.buffalo.scanner.api.authApi.bulkScan(
-                                                    vet.buffalo.scanner.api.BulkScanRequest(tags = bulkTags)
-                                                )
-                                                if (response.isSuccessful) {
-                                                    Log.d(TAG_LOCATION, "Bulk scan uploaded: ${bulkTags.size} tags")
-                                                    Toast.makeText(this@MainActivity, "✓ ${bulkTags.size} tags uploaded to server", Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    Log.w(TAG_LOCATION, "Bulk scan failed: ${response.code()} ${response.message()}")
-                                                    Toast.makeText(this@MainActivity, "Upload failed (${response.code()}) — saved locally", Toast.LENGTH_LONG).show()
-                                                }
-                                            } catch (e: Exception) {
-                                                Log.e(TAG_LOCATION, "Bulk scan exception", e)
-                                                Toast.makeText(this@MainActivity, "No connection — saved locally only", Toast.LENGTH_LONG).show()
-                                            }
-                                        }
+                                    onDeleteTag = { tagId ->
+                                        scannedTags.removeAll { it.id == tagId }
                                     },
+                                    onEditTag = { tag -> editingTag = tag },
                                     locationState = latestLocation,
                                     manualLocationState = manualLocation,
                                     onSetManualLocation = { lat, lng ->
@@ -549,8 +508,10 @@ class MainActivity : ComponentActivity() {
                                     onTriggerScan = { rfidSerial.triggerScan() }
                                 )
                                 AppSection.WEIGHT_IN -> WeightInScreen()
+                                AppSection.ADD_TAG -> { /* ADD_TAG always routes through VACCINATION */ }
                                 AppSection.MOVEMENT -> AnimalMovementScreen()
                                 AppSection.MY_SCANS -> MyScansScreen(
+                                    allScans = allScansFlat,
                                     sessions = savedSessionsForDisplay,
                                     selectedSessionId = selectedSessionId.value,
                                     scansInSelected = savedScansForDisplay,
@@ -605,6 +566,107 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Edit tag dialog — shown when user taps an existing scanned tag card
+                    editingTag?.let { tagToEdit ->
+                        AddTagDialog(
+                            prefillTagNumber = tagToEdit.tagId,
+                            prefillVisualNumber = tagToEdit.visualTagNumber ?: "",
+                            prefillWeight = tagToEdit.weight,
+                            onSave = { visualTagNumber, weight ->
+                                val idx = scannedTags.indexOfFirst { it.id == tagToEdit.id }
+                                val updatedTag = if (idx >= 0) {
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight)
+                                    scannedTags[idx] = t
+                                    t
+                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight)
+                                // Update local DB (the scan was already inserted; update fields in place)
+                                if (::scanDb.isInitialized) {
+                                    scanDb.updateScan(updatedTag)
+                                    refreshSavedSessions()
+                                }
+                                editingTag = null
+                            },
+                            onDismiss = { editingTag = null }
+                        )
+                    }
+
+                    // Weight entry dialog — shown after each scan when Weight In mode is active
+                    val pendingTag = pendingWeightTag.value
+                    if (pendingTag != null) {
+                        WeightEntryDialog(
+                            tag = pendingTag,
+                            onSave = { weight ->
+                                val idx = scannedTags.indexOfFirst { it.id == pendingTag.id }
+                                val finalTag = if (idx >= 0) {
+                                    val t = scannedTags[idx].copy(weight = weight)
+                                    scannedTags[idx] = t
+                                    t
+                                } else pendingTag.copy(weight = weight)
+                                // Sync after weight is confirmed
+                                syncTagImmediately(finalTag)
+                                pendingWeightTag.value = null
+                            },
+                            onSkip = {
+                                // Still sync even if weight is skipped
+                                val idx = scannedTags.indexOfFirst { it.id == pendingTag.id }
+                                syncTagImmediately(if (idx >= 0) scannedTags[idx] else pendingTag)
+                                pendingWeightTag.value = null
+                            }
+                        )
+                    }
+
+                    // Add Tag dialog — shown after scan (pre-fills tag number) or manually via "+" button
+                    val pendingAddId = pendingAddTagId.value
+                    val pendingAddTag = if (pendingAddId != null) scannedTags.find { it.id == pendingAddId } else null
+
+                    if (pendingAddTag != null) {
+                        AddTagDialog(
+                            prefillTagNumber = pendingAddTag.tagId,
+                            onSave = { visualTagNumber, weight ->
+                                val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
+                                val finalTag = if (idx >= 0) {
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight)
+                                    scannedTags[idx] = t
+                                    t
+                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight)
+                                // Sync after dialog confirmation
+                                syncTagImmediately(finalTag)
+                                pendingAddTagId.value = null
+                            },
+                            onDismiss = {
+                                // Dismissed without saving — sync with no visual number / weight
+                                val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
+                                syncTagImmediately(if (idx >= 0) scannedTags[idx] else pendingAddTag)
+                                pendingAddTagId.value = null
+                            }
+                        )
+                    }
+
+                    if (showManualAddDialog) {
+                        val curLat = latestLocation.value?.latitude ?: manualLocation.value?.first
+                        val curLng = latestLocation.value?.longitude ?: manualLocation.value?.second
+                        AddTagDialog(
+                            prefillTagNumber = "",
+                            onSave = { visualTagNumber, weight ->
+                                val tagId = visualTagNumber ?: UUID.randomUUID().toString()
+                                val newId = UUID.randomUUID().toString()
+                                val newTag = ScannedTag(
+                                    id = newId,
+                                    tagId = tagId,
+                                    latitude = curLat,
+                                    longitude = curLng,
+                                    weight = weight,
+                                    visualTagNumber = visualTagNumber
+                                )
+                                scannedTags.add(0, newTag)
+                                // Sync manual entry immediately
+                                syncTagImmediately(newTag)
+                                showManualAddDialog = false
+                            },
+                            onDismiss = { showManualAddDialog = false }
+                        )
+                    }
+
                     if (showLoginScreen) {
                         if (sessionManager.isLoggedIn()) {
                             ProfileScreen(
@@ -615,7 +677,8 @@ class MainActivity : ComponentActivity() {
                         } else {
                             LoginScreen(
                                 sessionManager = sessionManager,
-                                onDismiss = { showLoginScreen = false },
+                                // Only allow dismissing login screen after successful login
+                                onDismiss = { if (sessionManager.isLoggedIn()) showLoginScreen = false },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() }
                             )
                         }
@@ -670,11 +733,13 @@ class MainActivity : ComponentActivity() {
         continuousScanState.value = false
     }
 
-    /** Loads all saved sessions (files) into [savedSessionsForDisplay]. */
+    /** Loads all sessions and the combined flat scan list for My Scans. */
     fun refreshSavedSessions() {
         if (::scanDb.isInitialized) {
             savedSessionsForDisplay.clear()
             savedSessionsForDisplay.addAll(scanDb.getAllSessionsNewestFirst())
+            allScansFlat.clear()
+            allScansFlat.addAll(scanDb.getAllScansFlat())
         }
     }
 
@@ -858,10 +923,12 @@ class MainActivity : ComponentActivity() {
         val connected = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val network = cm.activeNetwork ?: run {
                 isNetworkConnected.value = false
+                lastUpdateCheckWasOffline = true
                 return
             }
             val caps = cm.getNetworkCapabilities(network) ?: run {
                 isNetworkConnected.value = false
+                lastUpdateCheckWasOffline = true
                 return
             }
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -870,7 +937,47 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             (cm.activeNetworkInfo?.isConnected == true)
         }
+        val wasOffline = !isNetworkConnected.value
         isNetworkConnected.value = connected
+        // If we just came online after being offline, retry the update check
+        if (connected && (wasOffline || lastUpdateCheckWasOffline)) {
+            lastUpdateCheckWasOffline = false
+            hasTriggeredAutoUpdate = false  // allow re-check now that we have internet
+            triggerAutoUpdateCheck()
+        }
+        if (!connected) lastUpdateCheckWasOffline = true
+    }
+
+    /**
+     * Checks for an OTA update and immediately starts the download+install if one is found.
+     * Safe to call multiple times — skips if already triggered in this session.
+     * The version comparison itself (isServerVersionNewer) prevents re-installing the same version.
+     */
+    private fun triggerAutoUpdateCheck() {
+        if (hasTriggeredAutoUpdate) return
+        val currentVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        } catch (_: Exception) { "1.0" }
+        kotlinx.coroutines.MainScope().launch {
+            val info = vet.buffalo.scanner.update.OtaUpdateManager.checkForUpdate(currentVersion)
+            when {
+                info == null -> {
+                    // Network unavailable or server error — will retry when connectivity returns
+                    lastUpdateCheckWasOffline = true
+                    Log.w(TAG_LOCATION, "Update check failed — will retry when online")
+                }
+                info.isUpdateAvailable -> {
+                    hasTriggeredAutoUpdate = true
+                    updateInfo.value = info
+                    Log.d(TAG_LOCATION, "Auto-update: downloading v${info.latestVersion}")
+                    vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
+                }
+                else -> {
+                    hasTriggeredAutoUpdate = true
+                    Log.d(TAG_LOCATION, "Already on latest version: $currentVersion")
+                }
+            }
+        }
     }
 
     private fun loadManualLocationFromPrefs() {
@@ -1048,6 +1155,81 @@ class MainActivity : ComponentActivity() {
         Log.d(TAG_LOCATION, "stopLocationUpdates")
     }
 
+    /**
+     * Saves [tag] to the local DB (creating a session if needed) and immediately
+     * uploads it to the buffer table via the bulk-scan API.
+     * Safe to call multiple times for the same tag (DB uses REPLACE, API is idempotent per run).
+     */
+    private fun syncTagImmediately(tag: ScannedTag) {
+        // ── 1. Local DB ─────────────────────────────────────────────────────
+        if (::scanDb.isInitialized) {
+            val sessId = activeSessionId.value ?: run {
+                val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
+                    .format(java.util.Date())
+                val id = scanDb.createSession(name, vaccineName = selectedVaccine.value.ifBlank { null })
+                activeSessionId.value = id
+                id
+            }
+            scanDb.insertScan(sessId, tag)
+            refreshSavedSessions()
+        }
+        // ── 2. Upload to API — use lifecycleScope so UI state updates are safe ──
+        lifecycleScope.launch {
+            fun updateStatus(newStatus: SyncStatus) {
+                // Must be on main thread — lifecycleScope guarantees this
+                val idx = scannedTags.indexOfFirst { it.id == tag.id }
+                if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = newStatus)
+                Log.d(TAG_LOCATION, "syncTagImmediately: status set to $newStatus for tag=${tag.tagId}")
+            }
+            try {
+                val (fingerprint, fingerprintHash) = DeviceFingerprint.get(this@MainActivity)
+                val userId = vet.buffalo.scanner.auth.SessionManager(this@MainActivity).getProfile()?.id
+                val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }
+                // Serialize weight/visual-tag data as a JSON string so the PHP backend's
+                // ?string $json parameter accepts it correctly.
+                val tagJsonString: String? = if (tag.weight != null || !tag.visualTagNumber.isNullOrBlank()) {
+                    com.google.gson.Gson().toJson(
+                        vet.buffalo.scanner.api.TagJsonData(
+                            weight          = tag.weight,
+                            unit            = if (tag.weight != null) "kg" else null,
+                            visualTagNumber = tag.visualTagNumber?.ifBlank { null }
+                        )
+                    )
+                } else null
+
+                val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
+                    userId          = userId,
+                    tagNumber       = tag.tagId.replace(" ", ""),
+                    latitude        = tag.latitude?.let  { "%.12f".format(it).toDouble() },
+                    longitude       = tag.longitude?.let { "%.12f".format(it).toDouble() },
+                    synced          = false,
+                    scannedAt       = isoFmt.format(java.util.Date(tag.timestamp)),
+                    fingerprint     = fingerprint,
+                    fingerprintHash = fingerprintHash,
+                    packageUuidB64  = selectedMedicineId.value?.let {
+                        android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
+                    },
+                    json            = tagJsonString
+                )
+                val resp = vet.buffalo.scanner.api.authApi.bulkScan(
+                    vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
+                )
+                if (resp.isSuccessful) {
+                    Log.d(TAG_LOCATION, "syncTagImmediately: ✓ 200 OK for tag=${tag.tagId}")
+                    updateStatus(SyncStatus.SYNCED)
+                } else {
+                    Log.w(TAG_LOCATION, "syncTagImmediately: ✗ ${resp.code()} for tag=${tag.tagId}")
+                    updateStatus(SyncStatus.FAILED)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_LOCATION, "syncTagImmediately: exception for tag=${tag.tagId}", e)
+                updateStatus(SyncStatus.FAILED)
+            }
+        }
+    }
+
     private fun addTag(tagId: String) {
         val t = tagId.trim()
         if (t.isBlank()) return
@@ -1096,6 +1278,20 @@ class MainActivity : ComponentActivity() {
 
         val newTag = ScannedTag(id = id, tagId = t, latitude = lat, longitude = lng)
         scannedTags.add(0, newTag)
+        when {
+            // Add Tag mode: show dialog BEFORE syncing — sync happens after dialog confirmation
+            addTagModeActive.value && pendingAddTagId.value == null -> {
+                pendingAddTagId.value = newTag.id
+            }
+            // Weight In mode: show weight dialog BEFORE syncing — sync happens after dialog confirmation
+            weightInActive.value && pendingWeightTag.value == null -> {
+                pendingWeightTag.value = newTag
+            }
+            // Regular scan: sync immediately (local DB + API) with best available location
+            else -> {
+                syncTagImmediately(newTag)
+            }
+        }
         Toast.makeText(this, "Tag scanned: $t", Toast.LENGTH_SHORT).show()
 
         vibrateOnScan()
@@ -1120,8 +1316,13 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     val idx = scannedTags.indexOfFirst { it.id == id }
                     if (idx >= 0) {
-                        val tag = scannedTags[idx]
-                        scannedTags[idx] = tag.copy(latitude = location.latitude, longitude = location.longitude)
+                        val refreshed = scannedTags[idx].copy(latitude = location.latitude, longitude = location.longitude)
+                        scannedTags[idx] = refreshed
+                        // Update local DB with better GPS — no extra API call
+                        if (::scanDb.isInitialized && activeSessionId.value != null) {
+                            scanDb.updateScan(refreshed)
+                            refreshSavedSessions()
+                        }
                         Log.d(TAG_LOCATION, "addTag: updated scanId=$id with fresh location")
                     } else {
                         Log.w(TAG_LOCATION, "addTag: scanId=$id not found in list (already cleared?)")
@@ -1228,26 +1429,37 @@ private fun HomeMenuScreen(
                 },
                 modifier = Modifier.weight(1f)
             )
-            Card(
-                onClick = onOpenMyScans,
-                modifier = Modifier.weight(1f).height(140.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            HomeFunctionCard(
+                title = "Add Tag",
+                icon = Icons.Default.NoteAdd,
+                selected = AppSection.ADD_TAG in selected,
+                onToggle = {
+                    selected = if (AppSection.ADD_TAG in selected)
+                        selected - AppSection.ADD_TAG else selected + AppSection.ADD_TAG
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Card(
+            onClick = onOpenMyScans,
+            modifier = Modifier.fillMaxWidth().height(64.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(12.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
+                Box(
+                    modifier = Modifier.size(36.dp).background(Color(0xFFF3F3F3), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.size(58.dp).background(Color(0xFFF3F3F3), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.List, contentDescription = null, tint = Primary, modifier = Modifier.size(32.dp))
-                    }
-                    Text("My Scans", color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Default.List, contentDescription = null, tint = Primary, modifier = Modifier.size(20.dp))
                 }
+                Text("My Scans", color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 

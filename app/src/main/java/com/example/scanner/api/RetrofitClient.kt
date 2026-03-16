@@ -105,3 +105,18 @@ private val retrofit = Retrofit.Builder()
     .build()
 
 val authApi: AuthApi = retrofit.create(AuthApi::class.java)
+
+// Firebase Identity Toolkit REST API — works without Google Play Services
+private val firebaseHttpClient = OkHttpClient.Builder()
+    .connectTimeout(30, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS)
+    .build()
+
+private val firebaseRetrofit = Retrofit.Builder()
+    .baseUrl("https://identitytoolkit.googleapis.com/v1/")
+    .client(firebaseHttpClient)
+    .addConverterFactory(GsonConverterFactory.create(gson))
+    .build()
+
+val firebaseAuthApi: FirebaseAuthApi = firebaseRetrofit.create(FirebaseAuthApi::class.java)
