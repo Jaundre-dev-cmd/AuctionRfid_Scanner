@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 8
+private const val DB_VERSION = 9
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -25,6 +25,12 @@ data class KnownRfidTag(
     val weight: Double?,
     val firstScannedAt: Long,
     val lastScannedAt: Long
+)
+
+/** A pending scan waiting to be retried — holds the serialised API payload. */
+data class PendingScan(
+    val id: String,
+    val cachedPayload: String
 )
 
 /** A single row in the combined "My Scans" table — scan data + session context. */
@@ -74,6 +80,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 weight REAL,
                 visual_tag_number TEXT,
                 sync_status TEXT NOT NULL DEFAULT 'PENDING',
+                cached_payload TEXT,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -181,6 +188,13 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
         }
+        if (oldVersion < 9) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN cached_payload TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
     }
 
     /**
@@ -231,6 +245,48 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             "id = ?",
             arrayOf(scanId)
         )
+    }
+
+    /**
+     * Stores the serialised BulkScanRequest JSON for a scan so it can be retried offline.
+     * Called immediately after the payload is built in syncTagImmediately().
+     */
+    fun updateCachedPayload(scanId: String, payload: String) {
+        writableDatabase.update(
+            TABLE_SCANS,
+            ContentValues().apply { put("cached_payload", payload) },
+            "id = ?",
+            arrayOf(scanId)
+        )
+    }
+
+    /**
+     * Returns all scans that have not yet been successfully synced to the server
+     * AND have a cached payload ready to re-send.
+     * Used by the background retry loop.
+     */
+    fun getPendingScans(): List<PendingScan> {
+        val result = mutableListOf<PendingScan>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, cached_payload
+            FROM $TABLE_SCANS
+            WHERE sync_status IN ('PENDING', 'FAILED')
+              AND cached_payload IS NOT NULL
+            ORDER BY timestamp ASC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    PendingScan(
+                        id            = cursor.getString(0),
+                        cachedPayload = cursor.getString(1)
+                    )
+                )
+            }
+        }
+        return result
     }
 
     /**

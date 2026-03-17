@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vet.buffalo.scanner.ScannedTag
+import vet.buffalo.scanner.SyncStatus
 import vet.buffalo.scanner.data.ScanSession
 import vet.buffalo.scanner.data.ScanTableRow
 import vet.buffalo.scanner.ui.theme.Primary
@@ -32,6 +34,7 @@ import java.util.Locale
 
 // ── Column widths ─────────────────────────────────────────────────────────────
 private val COL_NUM     = 36.dp
+private val COL_SYNC    = 52.dp   // sync status dot
 private val COL_TAG     = 60.dp
 private val COL_RFID    = 150.dp
 private val COL_VACCINE = 100.dp
@@ -125,6 +128,7 @@ private fun TableHeader(hScroll: ScrollState) {
             .fillMaxWidth()
     ) {
         HCell("#",        COL_NUM)
+        HCell("Sync",     COL_SYNC)
         HCell("Tag #",    COL_TAG)
         HCell("RFID",     COL_RFID)
         HCell("Vaccine",  COL_VACCINE)
@@ -163,6 +167,8 @@ private fun TableRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll: S
     ) {
         // #
         DCell(rowNum.toString(),  COL_NUM,     muted = true, center = true)
+        // Sync status dot
+        SyncDot(tag.syncStatus, COL_SYNC)
         // Printed tag #
         DCell(
             tag.visualTagNumber ?: "—",
@@ -222,6 +228,42 @@ private fun DCell(
             .width(width)
             .padding(horizontal = 6.dp, vertical = 9.dp)
     )
+}
+
+// ── Sync status dot ───────────────────────────────────────────────────────────
+
+@Composable
+private fun SyncDot(status: SyncStatus, colWidth: Dp) {
+    val (dotColor, label) = when (status) {
+        SyncStatus.SYNCED  -> Color(0xFF2E7D32) to "Synced"
+        SyncStatus.PENDING -> Color(0xFF9E9E9E) to "Pending"
+        SyncStatus.FAILED  -> Color(0xFFC62828) to "Failed"
+    }
+    Box(
+        modifier = Modifier
+            .width(colWidth)
+            .padding(horizontal = 6.dp, vertical = 9.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .background(dotColor, CircleShape)
+            )
+            Text(
+                text       = label,
+                fontSize   = 9.sp,
+                color      = dotColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines   = 1,
+                overflow   = TextOverflow.Clip
+            )
+        }
+    }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
