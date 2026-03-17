@@ -96,14 +96,40 @@ data class ScannerVersionResponse(
     val file: ScannerVersionFile? get() = data?.file
 }
 
+/** A single weight/measurement entry inside the scan's json data. */
+data class MeasurementEntry(
+    @SerializedName("measurement_type_id") val measurementTypeId: Int = 1,
+    @SerializedName("measurement_label")   val measurementLabel: String = "Weight",
+    @SerializedName("measurement_date")    val measurementDate: String,
+    @SerializedName("value")               val value: Double,
+    @SerializedName("unit")                val unit: String = "kg",
+    @SerializedName("value_type")          val valueType: String = "decimal"
+)
+
+/** A single vaccine/medicine entry inside the scan's json data. */
+data class VaccineEntry(
+    @SerializedName("medicine_id")               val medicineId: Long,
+    @SerializedName("medicine_name")             val medicineName: String,
+    @SerializedName("medicine_package_uuid_b64") val medicinePackageUuidB64: String,
+    @SerializedName("administered_by_person_id") val administeredByPersonId: Long?,
+    @SerializedName("amount")                    val amount: Double? = null,
+    @SerializedName("amount_unit")               val amountUnit: String? = null,
+    @SerializedName("is_single_dose")            val isSingleDose: Boolean = true,
+    @SerializedName("date_of_dose")              val dateOfDose: String
+)
+
 /**
  * Extra data stored in the server's `json` column on the scan-tags buffer table.
  * Sent as the `"json"` field in each bulk-scan tag entry.
+ * Each of the three fields is only included when the corresponding data was recorded:
+ *   - visual_tag_number → only when a printed tag number was entered
+ *   - measurements      → only when a weight was recorded
+ *   - vaccines          → only when a medicine/vaccine session is active
  */
 data class TagJsonData(
-    @SerializedName("weight")            val weight: Double? = null,
-    @SerializedName("unit")              val unit: String? = null,
-    @SerializedName("visual_tag_number") val visualTagNumber: String? = null
+    @SerializedName("visual_tag_number") val visualTagNumber: String? = null,
+    @SerializedName("measurements")      val measurements: List<MeasurementEntry>? = null,
+    @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null
 )
 
 /** A single tag entry for POST /scan-tags/bulk-scan */
@@ -118,11 +144,10 @@ data class BulkScanTag(
     @SerializedName("fingerprint_hash") val fingerprintHash: String,
     @SerializedName("package_uuid_b64") val packageUuidB64: String? = null,
     /**
-     * Sent as a nested JSON object matching the server's expected shape:
-     * { "weight": 450.5, "unit": "kg", "visual_tag_number": "65" }
-     * Null when neither weight nor visual tag number is recorded.
+     * Serialised as a JSON string (not a nested object) so the server stores it in its json column as-is.
+     * Null when no weight, no visual tag number, and no vaccine is recorded for this scan.
      */
-    @SerializedName("json")             val json: TagJsonData? = null
+    @SerializedName("json")             val json: String? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */

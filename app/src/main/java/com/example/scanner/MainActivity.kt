@@ -1216,16 +1216,60 @@ class MainActivity : ComponentActivity() {
                 val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
                     timeZone = java.util.TimeZone.getTimeZone("UTC")
                 }
-                // Build the nested json object exactly as the server expects:
-                // { "weight": 450.5, "unit": "kg", "visual_tag_number": "65" }
-                // Gson serialises TagJsonData as a proper JSON object (not a string).
-                val tagJsonData: vet.buffalo.scanner.api.TagJsonData? =
-                    if (tag.weight != null || !tag.visualTagNumber.isNullOrBlank()) {
-                        vet.buffalo.scanner.api.TagJsonData(
-                            weight          = tag.weight,
-                            unit            = if (tag.weight != null) "kg" else null,
-                            visualTagNumber = tag.visualTagNumber?.ifBlank { null }
+                val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }
+                val scannedAtStr = isoFmt.format(java.util.Date(tag.timestamp))
+
+                // measurements — only included when a weight was actually recorded
+                val measurements: List<vet.buffalo.scanner.api.MeasurementEntry>? =
+                    tag.weight?.let { w ->
+                        listOf(
+                            vet.buffalo.scanner.api.MeasurementEntry(
+                                measurementDate = dateFmt.format(java.util.Date(tag.timestamp)),
+                                value           = w
+                            )
                         )
+                    }
+
+                // package_uuid_b64 is still sent at the top level for backward compatibility
+                val packageUuidB64: String? = selectedMedicineId.value?.let {
+                    android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
+                }
+
+                // vaccines — only included when a medicine/vaccine session is active
+                val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
+                    selectedMedicineId.value?.let { medId ->
+                        val medicineName = selectedVaccine.value.ifBlank { null } ?: return@let null
+                        listOf(
+                            vet.buffalo.scanner.api.VaccineEntry(
+                                medicineId            = medId,
+                                medicineName          = medicineName,
+                                medicinePackageUuidB64 = packageUuidB64
+                                    ?: android.util.Base64.encodeToString(medId.toString().toByteArray(), android.util.Base64.NO_WRAP),
+                                administeredByPersonId = userId,
+                                dateOfDose            = scannedAtStr
+                            )
+                        )
+                    }
+
+                // visual tag number — only included when the user entered a printed tag number
+                val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
+
+                // json field — serialised as a JSON string so the server stores it verbatim.
+                // Null only when none of the three optional data points were recorded.
+                val tagJsonString: String? =
+                    if (measurements != null || vaccines != null || visualTagNumber != null) {
+                        com.google.gson.GsonBuilder()
+                            .serializeNulls()
+                            .create()
+                            .toJson(
+                                vet.buffalo.scanner.api.TagJsonData(
+                                    visualTagNumber = visualTagNumber,
+                                    measurements    = measurements,
+                                    vaccines        = vaccines
+                                )
+                            )
                     } else null
 
                 val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
@@ -1234,27 +1278,34 @@ class MainActivity : ComponentActivity() {
                     latitude        = tag.latitude?.let  { "%.12f".format(it).toDouble() },
                     longitude       = tag.longitude?.let { "%.12f".format(it).toDouble() },
                     synced          = false,
-                    scannedAt       = isoFmt.format(java.util.Date(tag.timestamp)),
+                    scannedAt       = scannedAtStr,
                     fingerprint     = fingerprint,
                     fingerprintHash = fingerprintHash,
-                    packageUuidB64  = selectedMedicineId.value?.let {
-                        android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
-                    },
-                    json            = tagJsonData
+                    packageUuidB64  = packageUuidB64,
+                    json            = tagJsonString
                 )
                 val resp = vet.buffalo.scanner.api.authApi.bulkScan(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
                 )
                 if (resp.isSuccessful) {
-                    Log.d(TAG_LOCATION, "syncTagImmediately: ✓ 200 OK for tag=${tag.tagId}")
+                    Log.d(TAG_LOCATION, "syncTagImmediately: ✓ ${resp.code()} for tag=${tag.tagId}")
                     updateStatus(SyncStatus.SYNCED)
+                    if (::scanDb.isInitialized) scanDb.updateSyncStatus(tag.id, SyncStatus.SYNCED)
                 } else {
-                    Log.w(TAG_LOCATION, "syncTagImmediately: ✗ ${resp.code()} for tag=${tag.tagId}")
+                    val errorBody = try { resp.errorBody()?.string() } catch (_: Exception) { null } ?: "(empty)"
+                    Log.w(TAG_LOCATION, "syncTagImmediately: ✗ HTTP ${resp.code()} for tag=${tag.tagId} — server said: $errorBody")
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "Sync failed (${resp.code()}): $errorBody",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
                     updateStatus(SyncStatus.FAILED)
+                    if (::scanDb.isInitialized) scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
                 }
             } catch (e: Exception) {
                 Log.e(TAG_LOCATION, "syncTagImmediately: exception for tag=${tag.tagId}", e)
                 updateStatus(SyncStatus.FAILED)
+                if (::scanDb.isInitialized) scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
             }
         }
     }

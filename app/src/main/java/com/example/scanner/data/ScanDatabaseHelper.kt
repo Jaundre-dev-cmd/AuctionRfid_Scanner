@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 7
+private const val DB_VERSION = 8
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -73,6 +73,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 longitude REAL,
                 weight REAL,
                 visual_tag_number TEXT,
+                sync_status TEXT NOT NULL DEFAULT 'PENDING',
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -173,6 +174,13 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 """.trimIndent()
             )
         }
+        if (oldVersion < 8) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'PENDING'")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
     }
 
     /**
@@ -206,8 +214,22 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
                 if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
                 if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
+                put("sync_status", scan.syncStatus.name)
             },
             SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    /**
+     * Updates only the sync_status column for a single scan row.
+     * Called after each API attempt to persist the result (SYNCED / FAILED).
+     */
+    fun updateSyncStatus(scanId: String, syncStatus: vet.buffalo.scanner.SyncStatus) {
+        writableDatabase.update(
+            TABLE_SCANS,
+            ContentValues().apply { put("sync_status", syncStatus.name) },
+            "id = ?",
+            arrayOf(scanId)
         )
     }
 
@@ -223,6 +245,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
                 if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
                 if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
+                put("sync_status", scan.syncStatus.name)
             },
             "id = ?",
             arrayOf(scan.id)
@@ -255,6 +278,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                     if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
                     if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
                     if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
+                    put("sync_status", scan.syncStatus.name)
                 }
                 writableDatabase.insertWithOnConflict(TABLE_SCANS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -302,25 +326,29 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
             """.trimIndent(),
             arrayOf(sessionId)
         ).use { cursor ->
-            val idIdx = cursor.getColumnIndexOrThrow("id")
-            val tagIdIdx = cursor.getColumnIndexOrThrow("tag_id")
-            val tsIdx = cursor.getColumnIndexOrThrow("timestamp")
-            val latIdx = cursor.getColumnIndexOrThrow("latitude")
-            val lngIdx = cursor.getColumnIndexOrThrow("longitude")
-            val weightIdx = cursor.getColumnIndex("weight")
-            val visualIdx = cursor.getColumnIndex("visual_tag_number")
+            val idIdx      = cursor.getColumnIndexOrThrow("id")
+            val tagIdIdx   = cursor.getColumnIndexOrThrow("tag_id")
+            val tsIdx      = cursor.getColumnIndexOrThrow("timestamp")
+            val latIdx     = cursor.getColumnIndexOrThrow("latitude")
+            val lngIdx     = cursor.getColumnIndexOrThrow("longitude")
+            val weightIdx  = cursor.getColumnIndex("weight")
+            val visualIdx  = cursor.getColumnIndex("visual_tag_number")
+            val syncIdx    = cursor.getColumnIndex("sync_status")
             while (cursor.moveToNext()) {
-                val lat = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
-                val lng = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
-                val wt = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx)
+                val lat    = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
+                val lng    = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
+                val wt     = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx)
                 val visual = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx)
+                val status = if (syncIdx < 0 || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
+                             else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
+                                 .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
                 result.add(
                     ScannedTag(
                         id = cursor.getString(idIdx),
@@ -329,7 +357,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         latitude = lat,
                         longitude = lng,
                         weight = wt,
-                        visualTagNumber = visual
+                        visualTagNumber = visual,
+                        syncStatus = status
                     )
                 )
             }
@@ -396,7 +425,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             """
             SELECT
                 c.id, c.tag_id, c.timestamp, c.latitude, c.longitude,
-                c.weight, c.visual_tag_number,
+                c.weight, c.visual_tag_number, c.sync_status,
                 s.created_at AS sess_created,
                 s.vaccine_name
             FROM $TABLE_SCANS c
@@ -412,6 +441,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val lngIdx      = cursor.getColumnIndexOrThrow("longitude")
             val weightIdx   = cursor.getColumnIndex("weight")
             val visualIdx   = cursor.getColumnIndex("visual_tag_number")
+            val syncIdx     = cursor.getColumnIndex("sync_status")
             val sessDateIdx = cursor.getColumnIndexOrThrow("sess_created")
             val vaccIdx     = cursor.getColumnIndex("vaccine_name")
             while (cursor.moveToNext()) {
@@ -420,6 +450,9 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 val wt     = if (weightIdx < 0 || cursor.isNull(weightIdx))      null else cursor.getDouble(weightIdx)
                 val visual = if (visualIdx < 0 || cursor.isNull(visualIdx))      null else cursor.getString(visualIdx)
                 val vacc   = if (vaccIdx < 0   || cursor.isNull(vaccIdx))        null else cursor.getString(vaccIdx)
+                val status = if (syncIdx < 0   || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
+                             else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
+                                 .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
                 result.add(
                     ScanTableRow(
                         scan = ScannedTag(
@@ -429,7 +462,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                             latitude = lat,
                             longitude = lng,
                             weight = wt,
-                            visualTagNumber = visual
+                            visualTagNumber = visual,
+                            syncStatus = status
                         ),
                         sessionDate = cursor.getLong(sessDateIdx),
                         vaccineName = vacc

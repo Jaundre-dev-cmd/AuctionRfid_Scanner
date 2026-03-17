@@ -96,6 +96,7 @@ val downloadHttpClient: OkHttpClient = OkHttpClient.Builder()
 
 private val gson = GsonBuilder()
     .serializeSpecialFloatingPointValues()
+    .serializeNulls()   // send null fields explicitly so the server receives them (e.g. latitude, longitude)
     .create()
 
 private val retrofit = Retrofit.Builder()
