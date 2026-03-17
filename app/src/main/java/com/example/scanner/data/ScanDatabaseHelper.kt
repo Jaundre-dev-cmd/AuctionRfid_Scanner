@@ -8,10 +8,24 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 6
+private const val DB_VERSION = 7
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
+private const val TABLE_RFID_TAGS = "rfid_tags"
+
+/**
+ * A previously-seen RFID tag from the master registry.
+ * Holds the most-recently saved weight and visual number so they can be
+ * shown to the user when the same tag is scanned again in a later session.
+ */
+data class KnownRfidTag(
+    val tagId: String,
+    val visualTagNumber: String?,
+    val weight: Double?,
+    val firstScannedAt: Long,
+    val lastScannedAt: Long
+)
 
 /** A single row in the combined "My Scans" table — scan data + session context. */
 data class ScanTableRow(
@@ -69,6 +83,17 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
                 cached_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_RFID_TAGS (
+                tag_id TEXT PRIMARY KEY,
+                visual_tag_number TEXT,
+                weight REAL,
+                first_scanned_at INTEGER NOT NULL,
+                last_scanned_at INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -134,6 +159,19 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             } catch (e: Exception) {
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
+        }
+        if (oldVersion < 7) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_RFID_TAGS (
+                    tag_id TEXT PRIMARY KEY,
+                    visual_tag_number TEXT,
+                    weight REAL,
+                    first_scanned_at INTEGER NOT NULL,
+                    last_scanned_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
         }
     }
 
@@ -400,6 +438,66 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             }
         }
         return result
+    }
+
+    /**
+     * Look up a tag in the master RFID registry by its electronic ID.
+     * Returns null if this tag has never been saved before (first-time scan).
+     */
+    fun findRfidTag(tagId: String): KnownRfidTag? {
+        readableDatabase.rawQuery(
+            """
+            SELECT tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at
+            FROM $TABLE_RFID_TAGS
+            WHERE tag_id = ?
+            """.trimIndent(),
+            arrayOf(tagId)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val visualIdx  = cursor.getColumnIndex("visual_tag_number")
+            val weightIdx  = cursor.getColumnIndex("weight")
+            return KnownRfidTag(
+                tagId          = cursor.getString(cursor.getColumnIndexOrThrow("tag_id")),
+                visualTagNumber = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx),
+                weight         = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx),
+                firstScannedAt = cursor.getLong(cursor.getColumnIndexOrThrow("first_scanned_at")),
+                lastScannedAt  = cursor.getLong(cursor.getColumnIndexOrThrow("last_scanned_at"))
+            )
+        }
+    }
+
+    /**
+     * Insert or update the master RFID tag record.
+     * - [first_scanned_at] is preserved from the original insert; never overwritten.
+     * - [visual_tag_number] and [weight] are always updated to the latest values.
+     * The buffer [scans] table is handled separately and may contain many rows per tag_id.
+     */
+    fun upsertRfidTag(tagId: String, visualTagNumber: String?, weight: Double?, timestamp: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // Insert the row only if it does not exist yet (preserves first_scanned_at).
+            val insertValues = ContentValues().apply {
+                put("tag_id", tagId)
+                if (visualTagNumber != null) put("visual_tag_number", visualTagNumber) else putNull("visual_tag_number")
+                if (weight != null) put("weight", weight) else putNull("weight")
+                put("first_scanned_at", timestamp)
+                put("last_scanned_at", timestamp)
+            }
+            db.insertWithOnConflict(TABLE_RFID_TAGS, null, insertValues, SQLiteDatabase.CONFLICT_IGNORE)
+
+            // Always update the mutable fields with the latest values.
+            val updateValues = ContentValues().apply {
+                if (visualTagNumber != null) put("visual_tag_number", visualTagNumber) else putNull("visual_tag_number")
+                if (weight != null) put("weight", weight) else putNull("weight")
+                put("last_scanned_at", timestamp)
+            }
+            db.update(TABLE_RFID_TAGS, updateValues, "tag_id = ?", arrayOf(tagId))
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /**

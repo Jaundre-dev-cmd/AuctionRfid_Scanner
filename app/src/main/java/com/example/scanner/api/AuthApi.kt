@@ -118,11 +118,11 @@ data class BulkScanTag(
     @SerializedName("fingerprint_hash") val fingerprintHash: String,
     @SerializedName("package_uuid_b64") val packageUuidB64: String? = null,
     /**
-     * Stored in the server's `json` column as a JSON-encoded STRING (PHP expects ?string).
-     * Contains weight and printed tag number. Null when neither is recorded.
-     * Example value: "{\"weight\":450.5,\"unit\":\"kg\",\"visual_tag_number\":\"65\"}"
+     * Sent as a nested JSON object matching the server's expected shape:
+     * { "weight": 450.5, "unit": "kg", "visual_tag_number": "65" }
+     * Null when neither weight nor visual tag number is recorded.
      */
-    @SerializedName("json")             val json: String? = null
+    @SerializedName("json")             val json: TagJsonData? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */

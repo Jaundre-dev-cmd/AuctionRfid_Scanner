@@ -12,8 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.History
 
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Vaccines
 import vet.buffalo.scanner.SyncStatus
+import vet.buffalo.scanner.data.KnownRfidTag
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,8 +62,7 @@ fun ScanScreen(
     scannerReady: Boolean,
     selectedVaccine: String = "",
     activeModes: List<String> = emptyList(),
-    onTriggerScan: () -> Unit = {},
-    onManualAddTag: (() -> Unit)? = null
+    onTriggerScan: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val gpsLocation = locationState.value
@@ -158,24 +158,6 @@ fun ScanScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // "Add Tag Manually" button — only visible when Add Tag mode is active
-            if (onManualAddTag != null) {
-                item(key = "manual_add_btn") {
-                    OutlinedButton(
-                        onClick = onManualAddTag,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Primary)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Add Tag Manually", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
             items(scannedTags.size, key = { index -> scannedTags[index].id }) { index ->
                 val tag = scannedTags[index]
                 NumberedTagRow(
@@ -275,9 +257,9 @@ private fun NumberedTagRow(
         SyncStatus.PENDING -> Color(0xFFFFF8E1)
     }
     val syncLabel = when (tag.syncStatus) {
-        SyncStatus.SYNCED  -> "Saved to server"
-        SyncStatus.FAILED  -> "Upload failed — tap to retry"
-        SyncStatus.PENDING -> "Uploading to server..."
+        SyncStatus.SYNCED  -> "Synced"
+        SyncStatus.FAILED  -> "Not Synced"
+        SyncStatus.PENDING -> "Syncing..."
     }
     val syncIcon = when (tag.syncStatus) {
         SyncStatus.SYNCED  -> Icons.Default.CheckCircle
@@ -292,110 +274,110 @@ private fun NumberedTagRow(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-
-            // ── SYNC STATUS BAR — full width, always visible at top ───────────
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+        ) {
+            // ── Row 1: tag name + RFID on left, delete button on right ──
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(syncBgColor, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Icon(syncIcon, null, tint = syncColor, modifier = Modifier.size(15.dp))
-                Text(
-                    text = syncLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = syncColor
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 10.dp)
-            ) {
-                // ── Row 1: tag name (full width) + delete button ──────────────
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
-                        if (!tag.visualTagNumber.isNullOrBlank()) {
-                            Text(
-                                text = "Tag #${tag.visualTagNumber}",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = TextPrimary,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                        }
-                        Text("RFID", fontSize = 10.sp, color = Primary, fontWeight = FontWeight.Medium)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    if (!tag.visualTagNumber.isNullOrBlank()) {
                         Text(
-                            text = tag.tagId.replace(" ", ""),
-                            fontSize = if (tag.visualTagNumber.isNullOrBlank()) 15.sp else 12.sp,
-                            fontWeight = if (tag.visualTagNumber.isNullOrBlank()) FontWeight.Bold else FontWeight.Normal,
-                            color = if (tag.visualTagNumber.isNullOrBlank()) TextPrimary else TextSecondary,
-                            letterSpacing = 0.5.sp,
+                            text = "Tag #${tag.visualTagNumber}",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary,
                             maxLines = 1
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFB71C1C), modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                // ── Row 2: info badges (vaccine, weight) ──────────────────────
-                val hasBadges = selectedVaccine.isNotBlank() || tag.weight != null
-                if (hasBadges) {
+                    Text("RFID", fontSize = 10.sp, color = Primary, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = tag.tagId.replace(" ", ""),
+                        fontSize = if (tag.visualTagNumber.isNullOrBlank()) 15.sp else 12.sp,
+                        fontWeight = if (tag.visualTagNumber.isNullOrBlank()) FontWeight.Bold else FontWeight.Normal,
+                        color = if (tag.visualTagNumber.isNullOrBlank()) TextPrimary else TextSecondary,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (selectedVaccine.isNotBlank()) {
-                            Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFE8F5E9)) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Default.Vaccines, null, tint = Color(0xFF388E3C), modifier = Modifier.size(13.dp))
-                                    Text("Vaccinated", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
-                                }
+                    // ── Sync status pill — left side, below RFID ─────────
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = syncBgColor
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(syncIcon, null, tint = syncColor, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = syncLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = syncColor
+                            )
+                        }
+                    }
+                }
+                // ── Delete button — far right ─────────────────────────────
+                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFB71C1C), modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // ── Row 2: info badges (vaccine, weight) ──────────────────────
+            val hasBadges = selectedVaccine.isNotBlank() || tag.weight != null
+            if (hasBadges) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (selectedVaccine.isNotBlank()) {
+                        Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFE8F5E9)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Vaccines, null, tint = Color(0xFF388E3C), modifier = Modifier.size(13.dp))
+                                Text("Vaccinated", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
                             }
                         }
-                        if (tag.weight != null) {
-                            Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF3E0)) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(13.dp))
-                                    Text("${"%.1f".format(tag.weight)} kg", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
-                                }
+                    }
+                    if (tag.weight != null) {
+                        Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF3E0)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(13.dp))
+                                Text("${"%.1f".format(tag.weight)} kg", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
                             }
                         }
                     }
                 }
+            }
 
-                // ── Row 3: time + location ────────────────────────────────────
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            // ── Row 3: time + location ────────────────────────────────────
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(12.dp), tint = TextSecondary)
+                    Text(formatScanTime(tag.timestamp), fontSize = 11.sp, color = TextSecondary)
+                }
+                if (locationText != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(12.dp), tint = TextSecondary)
-                        Text(formatScanTime(tag.timestamp), fontSize = 11.sp, color = TextSecondary)
-                    }
-                    if (locationText != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Icon(Icons.Default.LocationOn, null, modifier = Modifier.size(12.dp), tint = TextSecondary)
-                            Text(locationText, fontSize = 10.sp, color = TextSecondary)
-                        }
+                        Icon(Icons.Default.LocationOn, null, modifier = Modifier.size(12.dp), tint = TextSecondary)
+                        Text(locationText, fontSize = 10.sp, color = TextSecondary)
                     }
                 }
             }
@@ -652,6 +634,148 @@ fun WeightEntryDialog(
         },
         dismissButton = {
             TextButton(onClick = onSkip) { Text("Skip", color = TextSecondary) }
+        }
+    )
+}
+
+/**
+ * Shown when an RFID tag that already exists in the local master registry is scanned again.
+ * Displays the previously stored weight and visual tag number, and lets the user:
+ *   - Record Again   — sync the tag to the buffer with the existing (previous) data.
+ *   - Update Weight  — enter a new weight before syncing.
+ *   - Cancel         — dismiss without recording.
+ */
+@Composable
+fun DuplicateTagDialog(
+    knownTag: KnownRfidTag,
+    onRecordAgain: () -> Unit,
+    onRecordWithNewWeight: (Double?) -> Unit,
+    onCancel: () -> Unit
+) {
+    var showWeightInput by remember { mutableStateOf(false) }
+    var weightText by remember { mutableStateOf(knownTag.weight?.let { "%.1f".format(it) } ?: "") }
+    var weightError by remember { mutableStateOf<String?>(null) }
+
+    val lastScannedDate = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault())
+        .format(Date(knownTag.lastScannedAt))
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = Color(0xFFE65100),
+                    modifier = Modifier.size(22.dp)
+                )
+                Text("Previously Scanned", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFFFF3E0)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (!knownTag.visualTagNumber.isNullOrBlank()) {
+                            Text(
+                                text = "Tag #${knownTag.visualTagNumber}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TextPrimary
+                            )
+                        }
+                        Text(
+                            text = "RFID: ${knownTag.tagId}",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                        if (knownTag.weight != null) {
+                            Text(
+                                text = "Previous weight: ${"%.1f".format(knownTag.weight)} kg",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE65100)
+                            )
+                        } else {
+                            Text(
+                                text = "No weight recorded yet",
+                                fontSize = 13.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Text(
+                            text = "Last scanned: $lastScannedDate",
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                if (showWeightInput) {
+                    OutlinedTextField(
+                        value = weightText,
+                        onValueChange = { weightText = it; weightError = null },
+                        label = { Text("New weight (kg)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = weightError != null,
+                        placeholder = { Text("e.g. 385.5") },
+                        supportingText = weightError?.let { e -> { Text(e, color = Color(0xFFC62828)) } }
+                    )
+                } else {
+                    Text(
+                        text = "This animal was scanned before. Record it again with the same data, or update the weight first.",
+                        fontSize = 11.sp,
+                        color = TextSecondary
+                    )
+                    TextButton(
+                        onClick = { showWeightInput = true },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Update Weight →", fontSize = 12.sp, color = Primary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (showWeightInput) {
+                        val weight = weightText.trim().replace(",", ".")
+                            .let { if (it.isBlank()) null else it.toDoubleOrNull() }
+                        if (weightText.isNotBlank() && weight == null) {
+                            weightError = "Enter a valid number"
+                            return@Button
+                        }
+                        onRecordWithNewWeight(weight)
+                    } else {
+                        onRecordAgain()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Primary)
+            ) {
+                Text(if (showWeightInput) "Save & Record" else "Record Again")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = if (showWeightInput) {
+                    { showWeightInput = false; weightError = null }
+                } else {
+                    onCancel
+                }
+            ) {
+                Text(if (showWeightInput) "Back" else "Cancel", color = TextSecondary)
+            }
         }
     )
 }
