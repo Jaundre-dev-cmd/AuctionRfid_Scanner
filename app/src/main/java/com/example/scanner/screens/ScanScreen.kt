@@ -42,6 +42,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -90,42 +94,94 @@ fun ScanScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFE9E9E9))) {
 
-        // Active session modes banner — chips with X to remove, + to add a function
+        // Active session modes bar — single line with scrollable chips + dropdown menu for overflow
         if (selectedVaccine.isNotBlank() || activeModes.isNotEmpty()) {
+            var showDropdown by remember { mutableStateOf(false) }
+            val allChips = buildList {
+                if (selectedVaccine.isNotBlank()) {
+                    add(Pair(selectedVaccine, true)) // true = is vaccine
+                }
+                activeModes.forEach { mode ->
+                    add(Pair(mode, false)) // false = not vaccine
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = "Active:",
                     fontSize = 11.sp,
                     color = TextSecondary,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(end = 6.dp)
+                    modifier = Modifier.padding(end = 2.dp)
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (selectedVaccine.isNotBlank()) {
-                        SessionModeChip(
-                            label = selectedVaccine,
-                            icon = Icons.Default.Vaccines,
-                            onRemove = { onRemoveFunction(selectedVaccine) }
-                        )
-                    }
-                    activeModes.forEach { mode ->
-                        SessionModeChip(
-                            label = mode,
-                            onRemove = { onRemoveFunction(mode) }
-                        )
+
+                // Show first chip inline, rest hidden with dropdown
+                if (allChips.isNotEmpty()) {
+                    val (firstLabel, firstIsVaccine) = allChips[0]
+                    SessionModeChip(
+                        label = firstLabel,
+                        icon = if (firstIsVaccine) Icons.Default.Vaccines else null,
+                        onRemove = {
+                            if (firstIsVaccine) onRemoveFunction(firstLabel)
+                            else onRemoveFunction(firstLabel)
+                        }
+                    )
+                }
+
+                // Dropdown toggle if there are more chips or to show all
+                if (allChips.size > 1) {
+                    Box {
+                        IconButton(
+                            onClick = { showDropdown = !showDropdown },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ExpandMore,
+                                contentDescription = "Show all functions",
+                                tint = Primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showDropdown,
+                            onDismissRequest = { showDropdown = false },
+                            modifier = Modifier.background(Color.White)
+                        ) {
+                            allChips.forEach { (label, isVaccine) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, fontSize = 13.sp) },
+                                    onClick = { },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                onRemoveFunction(label)
+                                                showDropdown = false
+                                            },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Remove",
+                                                tint = Color(0xFFC62828),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+
+                Spacer(modifier = Modifier.weight(1f))
+
                 // + Add function button
                 Box(
                     modifier = Modifier

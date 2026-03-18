@@ -34,11 +34,10 @@ import java.util.Locale
 
 // ── Column widths ─────────────────────────────────────────────────────────────
 private val COL_NUM     = 36.dp
-private val COL_SYNC    = 52.dp   // sync status dot
+private val COL_SYNC_WT = 120.dp   // combined: sync status dot + weight
 private val COL_TAG     = 60.dp
 private val COL_RFID    = 150.dp
 private val COL_VACCINE = 100.dp
-private val COL_WEIGHT  = 68.dp
 private val COL_LAT     = 108.dp
 private val COL_LNG     = 108.dp
 private val COL_DATE    = 110.dp
@@ -128,11 +127,10 @@ private fun TableHeader(hScroll: ScrollState) {
             .fillMaxWidth()
     ) {
         HCell("#",        COL_NUM)
-        HCell("Sync",     COL_SYNC)
+        HCell("Sync/Wt",  COL_SYNC_WT)
         HCell("Tag #",    COL_TAG)
         HCell("RFID",     COL_RFID)
         HCell("Vaccine",  COL_VACCINE)
-        HCell("Weight",   COL_WEIGHT)
         HCell("Latitude", COL_LAT)
         HCell("Longit.",  COL_LNG)
         HCell("Date/Time",COL_DATE)
@@ -167,8 +165,8 @@ private fun TableRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll: S
     ) {
         // #
         DCell(rowNum.toString(),  COL_NUM,     muted = true, center = true)
-        // Sync status dot
-        SyncDot(tag.syncStatus, COL_SYNC)
+        // Sync status + Weight (combined)
+        SyncAndWeightCell(tag.syncStatus, tag.weight, COL_SYNC_WT)
         // Printed tag #
         DCell(
             tag.visualTagNumber ?: "—",
@@ -183,13 +181,6 @@ private fun TableRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll: S
             row.vaccineName ?: "—",
             COL_VACCINE,
             color = if (row.vaccineName != null) Color(0xFF388E3C) else TextSecondary
-        )
-        // Weight
-        DCell(
-            tag.weight?.let { "%.1f kg".format(it) } ?: "—",
-            COL_WEIGHT,
-            center = true,
-            color  = if (tag.weight != null) Color(0xFFE65100) else TextSecondary
         )
         // Latitude
         DCell(tag.latitude?.let  { "%.6f".format(it) } ?: "—", COL_LAT, mono = true, size = 11.sp)
@@ -231,6 +222,55 @@ private fun DCell(
 }
 
 // ── Sync status dot ───────────────────────────────────────────────────────────
+
+@Composable
+private fun SyncAndWeightCell(status: SyncStatus, weight: Double?, colWidth: Dp) {
+    val (dotColor, label) = when (status) {
+        SyncStatus.SYNCED  -> Color(0xFF2E7D32) to "Synced"
+        SyncStatus.PENDING -> Color(0xFF9E9E9E) to "Pending"
+        SyncStatus.FAILED  -> Color(0xFFC62828) to "Failed"
+    }
+    Box(
+        modifier = Modifier
+            .width(colWidth)
+            .padding(horizontal = 6.dp, vertical = 9.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Sync status dot
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(dotColor, CircleShape)
+                )
+                Text(
+                    text       = label,
+                    fontSize   = 9.sp,
+                    color      = dotColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines   = 1,
+                    overflow   = TextOverflow.Clip
+                )
+            }
+            // Weight value
+            Text(
+                text       = weight?.let { "%.1f kg".format(it) } ?: "—",
+                fontSize   = 11.sp,
+                color      = if (weight != null) Color(0xFFE65100) else TextSecondary,
+                fontWeight = if (weight != null) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines   = 1,
+                overflow   = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
 
 @Composable
 private fun SyncDot(status: SyncStatus, colWidth: Dp) {

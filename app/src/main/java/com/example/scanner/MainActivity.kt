@@ -406,7 +406,7 @@ class MainActivity : ComponentActivity() {
                                     }
                             }
                             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
-                            // OTA Update banner
+                            // OTA Update banner — info only, updates automatically
                             val currentUpdateInfo = updateInfo.value
                             if (currentUpdateInfo != null) {
                                 androidx.compose.foundation.layout.Row(
@@ -414,8 +414,7 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxWidth()
                                         .background(Color(0xFF1565C0))
                                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = "Update available: v${currentUpdateInfo.latestVersion}",
@@ -423,21 +422,6 @@ class MainActivity : ComponentActivity() {
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium
                                     )
-                                    androidx.compose.material3.TextButton(
-                                        onClick = {
-                                            vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(
-                                                context,
-                                                currentUpdateInfo
-                                            )
-                                        }
-                                    ) {
-                                        Text(
-                                            text = "Update Now",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
                                 }
                             }
                         }
