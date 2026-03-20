@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -60,12 +61,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
@@ -112,108 +115,127 @@ fun ScanScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFE9E9E9))) {
 
-        // Active session modes bar — single line with scrollable chips + dropdown menu for overflow
+        // Active session modes bar — inline expandable panel, no popup so system bars stay hidden
         if (selectedVaccine.isNotBlank() || activeModes.isNotEmpty()) {
-            var showDropdown by remember { mutableStateOf(false) }
+            var showExpanded by remember { mutableStateOf(false) }
             val allChips = buildList {
-                if (selectedVaccine.isNotBlank()) {
-                    add(Pair(selectedVaccine, true)) // true = is vaccine
-                }
-                activeModes.forEach { mode ->
-                    add(Pair(mode, false)) // false = not vaccine
-                }
+                if (selectedVaccine.isNotBlank()) add(Pair(selectedVaccine, true))
+                activeModes.forEach { mode -> add(Pair(mode, false)) }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.White)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                color = Color.White,
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Active:",
-                    fontSize = 11.sp,
-                    color = TextSecondary,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(end = 2.dp)
-                )
-
-                // Show first chip inline, rest hidden with dropdown
-                if (allChips.isNotEmpty()) {
-                    val (firstLabel, firstIsVaccine) = allChips[0]
-                    SessionModeChip(
-                        label = firstLabel,
-                        icon = if (firstIsVaccine) Icons.Default.Vaccines else null,
-                        onRemove = {
-                            if (firstIsVaccine) onRemoveFunction(firstLabel)
-                            else onRemoveFunction(firstLabel)
-                        }
-                    )
-                }
-
-                // Dropdown toggle if there are more chips or to show all
-                if (allChips.size > 1) {
-                    Box {
-                        IconButton(
-                            onClick = { showDropdown = !showDropdown },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.ExpandMore,
-                                contentDescription = "Show all functions",
-                                tint = Primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showDropdown,
-                            onDismissRequest = { showDropdown = false },
-                            modifier = Modifier.background(Color.White)
+                Column {
+                    // ── Compact header row ───────────────────────────────────────
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Chips inline (first chip always visible)
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             allChips.forEach { (label, isVaccine) ->
-                                DropdownMenuItem(
-                                    text = { Text(label, fontSize = 13.sp) },
-                                    onClick = { },
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = {
-                                                onRemoveFunction(label)
-                                                showDropdown = false
-                                            },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = "Remove",
-                                                tint = Color(0xFFC62828),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
+                                SessionModeChip(
+                                    label = label,
+                                    icon = if (isVaccine) Icons.Default.Vaccines else null,
+                                    onRemove = { onRemoveFunction(label) }
                                 )
                             }
                         }
+
+                        // Expand/collapse toggle
+                        IconButton(
+                            onClick = { showExpanded = !showExpanded },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                if (showExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandMore,
+                                contentDescription = "Toggle details",
+                                tint = Primary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .then(
+                                        if (showExpanded)
+                                            Modifier.graphicsLayer { rotationZ = 180f }
+                                        else Modifier
+                                    )
+                            )
+                        }
+
+                        // + Add button
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .background(Primary, CircleShape)
+                                .clickable { onAddFunction() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.weight(1f))
-
-                // + Add function button
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .background(Primary, CircleShape)
-                        .clickable { onAddFunction() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = "Add function",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    // ── Expandable detail list (NOT a popup — stays in same window) ──
+                    AnimatedVisibility(
+                        visible = showExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
+                        Column {
+                            HorizontalDivider(color = Color(0xFFEEEEEE))
+                            allChips.forEach { (label, isVaccine) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        if (isVaccine) Icons.Default.Vaccines else Icons.Default.NoteAdd,
+                                        contentDescription = null,
+                                        tint = Primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            onRemoveFunction(label)
+                                            if (allChips.size <= 1) showExpanded = false
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Remove",
+                                            tint = Color(0xFFC62828),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                if (allChips.indexOf(Pair(label, isVaccine)) < allChips.size - 1) {
+                                    HorizontalDivider(
+                                        color = Color(0xFFF5F5F5),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
                 }
             }
             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
@@ -497,7 +519,7 @@ private fun NumberedTagRow(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(12.dp))
-                                Text("${"%.1f".format(tag.weight)} kg", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
+                                Text("${tag.weight!!.toInt()} kg", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
                             }
                         }
                     }
@@ -586,7 +608,7 @@ private fun SessionModeChip(
  * This avoids all Dialog-window quirks: system bars stay hidden, keyboard dismissal works
  * reliably, and the layout fills the entire screen on every device.
  *
- * Field order: Tag Number → Sex → Weight; tapping Sex auto-scrolls to Weight.
+ * Field order: Tag Number → Weight → Sex.
  */
 @Composable
 fun AddTagDialog(
@@ -600,13 +622,14 @@ fun AddTagDialog(
 ) {
     var tagText by remember { mutableStateOf(prefillVisualNumber) }
     var weightText by remember {
-        mutableStateOf(if (prefillWeight != null && prefillWeight > 0) "%.1f".format(prefillWeight) else "")
+        mutableStateOf(if (prefillWeight != null && prefillWeight > 0) prefillWeight.toInt().toString() else "")
     }
     var selectedSex by remember { mutableStateOf(prefillSex) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
+    val weightFocusRequester = remember { FocusRequester() }
 
     fun dismissKeyboard() {
         focusManager.clearFocus()
@@ -666,9 +689,12 @@ fun AddTagDialog(
                             onValueChange = { tagText = it },
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
+                                imeAction = if (showWeight) ImeAction.Next else ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+                            keyboardActions = KeyboardActions(
+                                onNext = { weightFocusRequester.requestFocus() },
+                                onDone = { dismissKeyboard() }
+                            ),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("e.g. 5", color = TextSecondary) },
@@ -682,7 +708,44 @@ fun AddTagDialog(
                     }
                 }
 
-                // 2. Sex — always shown; tapping scrolls to Weight below
+                // 2. Weight
+                if (showWeight) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Weight (kg)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        OutlinedTextField(
+                            value = weightText,
+                            onValueChange = { weightText = it },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(weightFocusRequester)
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        // Keyboard is animating in — wait for it to settle,
+                                        // then scroll so the weight field sits above it.
+                                        coroutineScope.launch {
+                                            kotlinx.coroutines.delay(350)
+                                            scrollState.animateScrollTo(scrollState.maxValue)
+                                        }
+                                    }
+                                },
+                            placeholder = { Text("e.g. 385", color = TextSecondary) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Primary,
+                                unfocusedBorderColor = Color(0xFFDDDDDD)
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
+                        )
+                    }
+                }
+
+                // 3. Sex
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Sex", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -690,12 +753,7 @@ fun AddTagDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable {
-                                    selectedSex = if (maleSelected) null else "M"
-                                    if (showWeight && selectedSex != null) {
-                                        coroutineScope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
-                                    }
-                                }
+                                .clickable { selectedSex = if (maleSelected) null else "M" }
                                 .background(
                                     if (maleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
                                     RoundedCornerShape(14.dp)
@@ -706,7 +764,7 @@ fun AddTagDialog(
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("♂", fontSize = 32.sp, color = if (maleSelected) Primary else Color(0xFF9E9E9E))
                                 Text(
-                                    "Bull / Male", fontSize = 13.sp,
+                                    "Male", fontSize = 13.sp,
                                     fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Normal,
                                     color = if (maleSelected) Primary else Color(0xFF9E9E9E)
                                 )
@@ -716,12 +774,7 @@ fun AddTagDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable {
-                                    selectedSex = if (femaleSelected) null else "F"
-                                    if (showWeight && selectedSex != null) {
-                                        coroutineScope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
-                                    }
-                                }
+                                .clickable { selectedSex = if (femaleSelected) null else "F" }
                                 .background(
                                     if (femaleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
                                     RoundedCornerShape(14.dp)
@@ -732,37 +785,12 @@ fun AddTagDialog(
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("♀", fontSize = 32.sp, color = if (femaleSelected) Primary else Color(0xFF9E9E9E))
                                 Text(
-                                    "Cow / Female", fontSize = 13.sp,
+                                    "Female", fontSize = 13.sp,
                                     fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Normal,
                                     color = if (femaleSelected) Primary else Color(0xFF9E9E9E)
                                 )
                             }
                         }
-                    }
-                }
-
-                // 3. Weight — below sex so auto-scroll reveals it after sex selection
-                if (showWeight) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Weight (kg)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        OutlinedTextField(
-                            value = weightText,
-                            onValueChange = { weightText = it },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("e.g. 385.5", color = TextSecondary) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Primary,
-                                unfocusedBorderColor = Color(0xFFDDDDDD)
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
-                        )
                     }
                 }
             }
@@ -853,7 +881,7 @@ fun DuplicateTagDialog(
                         )
                         if (knownTag.weight != null) {
                             Text(
-                                text = "Previous weight: ${"%.1f".format(knownTag.weight)} kg",
+                                text = "Previous weight: ${knownTag.weight!!.toInt()} kg",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFE65100)

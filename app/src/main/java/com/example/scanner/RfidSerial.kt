@@ -25,20 +25,18 @@ fun parseTagFromSerialData(rec: ByteArray, size: Int): String? {
             val payloadLen = last - 3
             if (payloadLen > 0) {
                 val raw = String(rec, 3, payloadLen, Charsets.US_ASCII)
-                // Strip null bytes, then trim any leading/trailing non-alphanumeric
-                // characters (e.g. 0x00 padding at start, 0x40 '@' checksum at end)
+                // Strip null bytes and ALL whitespace — the reader sometimes emits spaces
+                // inside the tag string (e.g. "900 2470031725623") which are not part of
+                // the ISO 11784 tag number and cause server-side validation failures.
                 val cleaned = raw
-                    .replace("\u0000", "")
-                    .trim { !it.isLetterOrDigit() && it != ' ' }
+                    .filter { it.isLetterOrDigit() }
                 return cleaned.ifBlank { null }
             }
         }
     }
     return try {
         val raw = String(rec, 0, size, Charsets.UTF_8)
-        val cleaned = raw
-            .replace("\u0000", "")
-            .trim { !it.isLetterOrDigit() && it != ' ' }
+        val cleaned = raw.filter { it.isLetterOrDigit() }
         cleaned.ifBlank { null }
     } catch (e: Exception) {
         null

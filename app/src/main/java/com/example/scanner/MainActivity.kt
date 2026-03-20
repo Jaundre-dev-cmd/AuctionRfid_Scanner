@@ -217,6 +217,32 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         reApplySystemBarVisibility()
 
+        // Re-hide bars any time the system-UI flags change (e.g. when the keyboard opens).
+        @Suppress("DEPRECATION")
+        window.decorView.setOnSystemUiVisibilityChangeListener {
+            window.decorView.post { reApplySystemBarVisibility() }
+        }
+
+        // Re-hide bars when the keyboard CLOSES: the global-layout listener fires on every
+        // layout change (keyboard in AND out). We check whether our required flags are still
+        // set and only call reApply when they've been cleared, avoiding any infinite loop.
+        window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                @Suppress("DEPRECATION")
+                val required = (
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+                @Suppress("DEPRECATION")
+                if (window.decorView.systemUiVisibility and required != required) {
+                    reApplySystemBarVisibility()
+                }
+            }
+            // API 30+ is handled by BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE which auto-hides
+            // transient bars; the setOnSystemUiVisibilityChangeListener covers the open event.
+        }
+
         // Force layout to use full height after system bars are hidden (so nav bar can sit at bottom)
         window.decorView.post {
             window.decorView.requestLayout()
@@ -1427,8 +1453,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addTag(tagId: String) {
-        val t = tagId.trim()
+        // Strip ALL whitespace — the RFID reader sometimes emits tag IDs with internal spaces
+        // (e.g. "900 2470031725623"). The server rejects anything that isn't a contiguous string.
+        val t = tagId.filter { !it.isWhitespace() }
         if (t.isBlank()) return
+
+        // ISO 11784 FDX-B livestock tags are always 15 decimal digits.
+        // A different digit count means a garbled/partial read — drop it silently so the
+        // user is never asked to enter details for a tag the server will reject anyway.
+        if (!t.all { it.isDigit() } || t.length != 15) {
+            Log.w("Scanner", "addTag: dropped malformed tag '$t' (len=${t.length})")
+            return
+        }
 
         // Block new scans while the tag details dialog is waiting for user input.
         // The user must press Save or Cancel before the next tag can be registered.
