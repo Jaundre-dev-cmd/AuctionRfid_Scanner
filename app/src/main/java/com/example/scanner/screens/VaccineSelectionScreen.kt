@@ -29,9 +29,9 @@ import vet.buffalo.scanner.ui.theme.TextSecondary
 
 @Composable
 fun VaccineSelectionScreen(
-    onNext: (medicine: Medicine) -> Unit
+    onNext: (medicines: List<Medicine>) -> Unit
 ) {
-    var selected by remember { mutableStateOf<Medicine?>(null) }
+    var selected by remember { mutableStateOf(setOf<Medicine>()) }
     var medicines by remember { mutableStateOf<List<Medicine>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -92,7 +92,7 @@ fun VaccineSelectionScreen(
                 color = TextPrimary
             )
             Text(
-                text = "Choose the medicine for this session",
+                text = "Choose one or more medicines for this session",
                 fontSize = 12.sp,
                 color = TextSecondary
             )
@@ -174,11 +174,16 @@ fun VaccineSelectionScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(medicines) { medicine ->
-                            val isSelected = selected?.id == medicine.id
+                            val isSelected = selected.any { it.id == medicine.id }
                             MedicineOption(
                                 name = medicine.name,
                                 isSelected = isSelected,
-                                onClick = { selected = medicine }
+                                onClick = {
+                                    selected = if (isSelected)
+                                        selected - medicine
+                                    else
+                                        selected + medicine
+                                }
                             )
                         }
                     }
@@ -193,9 +198,8 @@ fun VaccineSelectionScreen(
             color = Color.White
         ) {
             Button(
-                onClick = { selected?.let { onNext(it) } },
-                enabled = selected != null,
-
+                onClick = { if (selected.isNotEmpty()) onNext(selected.toList()) },
+                enabled = selected.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -207,7 +211,11 @@ fun VaccineSelectionScreen(
                 )
             ) {
                 Text(
-                    text = if (selected != null) "Next — ${selected!!.name}" else "Next",
+                    text = when (selected.size) {
+                        0    -> "Next"
+                        1    -> "Next — ${selected.first().name}"
+                        else -> "Next — ${selected.size} medicines selected"
+                    },
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White

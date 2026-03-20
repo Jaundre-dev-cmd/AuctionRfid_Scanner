@@ -71,6 +71,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import vet.buffalo.scanner.auth.SessionManager
@@ -119,7 +122,9 @@ data class ScannedTag(
     /** The short number printed/laser-etched on the physical ear tag (e.g. "5"). Separate from the RFID electronic number. */
     val visualTagNumber: String? = null,
     /** Whether this tag has been successfully uploaded to the server buffer table. */
-    val syncStatus: SyncStatus = SyncStatus.PENDING
+    val syncStatus: SyncStatus = SyncStatus.PENDING,
+    /** Animal sex — "M" for Bull/Male, "F" for Cow/Female, null if not recorded. */
+    val sex: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,6 +141,8 @@ class MainActivity : ComponentActivity() {
     private val selectedSessionId = mutableStateOf<String?>(null)
     /** All scans across all sessions — used by the combined table view. */
     private val allScansFlat = mutableStateListOf<vet.buffalo.scanner.data.ScanTableRow>()
+    /** Animals loaded from the local DB (populated via future API sync). */
+    private val animalsForDisplay = mutableStateListOf<vet.buffalo.scanner.data.AnimalRecord>()
     private lateinit var scanDb: ScanDatabaseHelper
     private val serialStatusState = mutableStateOf("Opening serial…")
     private val continuousScanState = mutableStateOf(false)
@@ -195,7 +202,7 @@ class MainActivity : ComponentActivity() {
     /** The currently selected vaccine name (class-level so syncTagImmediately can read it). */
     private val selectedVaccine = mutableStateOf("")
     /** The currently selected medicine id (class-level so syncTagImmediately can read it). */
-    private val selectedMedicineId = mutableStateOf<Long?>(null)
+    private val selectedMedicines = mutableStateOf<List<vet.buffalo.scanner.api.Medicine>>(emptyList())
     /** ID of the active local DB session. Null = no session yet; reset when user closes the session. */
     private val activeSessionId = mutableStateOf<String?>(null)
 
@@ -300,6 +307,26 @@ class MainActivity : ComponentActivity() {
                 ) { granted ->
                     Log.d(TAG_LOCATION, "Permission result: ACCESS_FINE_LOCATION granted=$granted")
                 }
+                val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    Log.d(TAG_LOCATION, "Permission result: READ_PHONE_STATE granted=$granted")
+                    // Regenerate fingerprint now that we may have IMEI/Serial access.
+                    // Clear cached version so DeviceFingerprint.get() recalculates on next call.
+                    if (granted) {
+                        context.getSharedPreferences("scanner_device_prefs", Context.MODE_PRIVATE)
+                            .edit().remove("fingerprint_format_version").apply()
+                    }
+                }
+                // Request READ_PHONE_STATE once on launch so IMEI/Serial can be used for fingerprint.
+                LaunchedEffect(Unit) {
+                    val hasPhone = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.READ_PHONE_STATE
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!hasPhone) {
+                        phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                    }
+                }
                 LaunchedEffect(selectedSection) {
                     if (selectedSection == AppSection.VACCINATION) {
                         val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -363,17 +390,28 @@ class MainActivity : ComponentActivity() {
                                                 color = Primary
                                             )
                                         }
-                                        Text(
-                                            text = if (selectedSection == AppSection.VACCINATION) "Scanning now" else "",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isScannerArmedAndReady(
-                                                status = serialStatusState.value,
-                                                isArmed = continuousScanState.value
-                                            )) Color(0xFF2E7D32) else Color(0xFFC62828),
-                                            modifier = Modifier.weight(1f),
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                        )
+                                        // Scanning status indicator — custom signal icon on left if vaccination active
+                                        if (selectedSection == AppSection.VACCINATION) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                val scannerActive = isScannerArmedAndReady(
+                                                    status = serialStatusState.value,
+                                                    isArmed = continuousScanState.value
+                                                )
+                                                Image(
+                                                    painter = painterResource(id = vet.buffalo.scanner.R.drawable.ic_scanner_signal),
+                                                    contentDescription = "Scanning",
+                                                    modifier = Modifier.size(22.dp),
+                                                    colorFilter = ColorFilter.tint(
+                                                        if (scannerActive) Color(0xFF2E7D32) else Color(0xFFC62828)
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -474,9 +512,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
-                                    onNext = { medicine ->
-                                        selectedVaccine.value = medicine.name
-                                        selectedMedicineId.value = medicine.id
+                                    onNext = { medicines ->
+                                        selectedMedicines.value = medicines
+                                        selectedVaccine.value = medicines.joinToString(", ") { it.name }
                                         selectedSection = AppSection.VACCINATION
                                     }
                                 )
@@ -515,7 +553,7 @@ class MainActivity : ComponentActivity() {
                                         val vaccLabel = selectedVaccine.value
                                         if (label == vaccLabel) {
                                             selectedVaccine.value = ""
-                                            selectedMedicineId.value = null
+                                            selectedMedicines.value = emptyList()
                                             activeFunctions = activeFunctions - AppSection.VACCINATION
                                         } else when (label) {
                                             "Weight In" -> activeFunctions = activeFunctions - AppSection.WEIGHT_IN
@@ -532,6 +570,7 @@ class MainActivity : ComponentActivity() {
                                 AppSection.ADD_TAG -> { /* ADD_TAG always routes through VACCINATION */ }
                                 AppSection.MY_SCANS -> MyScansScreen(
                                     allScans = allScansFlat,
+                                    animals = animalsForDisplay,
                                     sessions = savedSessionsForDisplay,
                                     selectedSessionId = selectedSessionId.value,
                                     scansInSelected = savedScansForDisplay,
@@ -591,15 +630,16 @@ class MainActivity : ComponentActivity() {
                         AddTagDialog(
                             prefillVisualNumber = tagToEdit.visualTagNumber ?: "",
                             prefillWeight = tagToEdit.weight,
+                            prefillSex = tagToEdit.sex,
                             showTagNumber = true,
                             showWeight = true,
-                            onSave = { visualTagNumber, weight ->
+                            onSave = { visualTagNumber, weight, sex ->
                                 val idx = scannedTags.indexOfFirst { it.id == tagToEdit.id }
                                 val updatedTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
                                     scannedTags[idx] = t
                                     t
-                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight)
+                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
                                 // Update local DB (the scan was already inserted; update fields in place)
                                 if (::scanDb.isInitialized) {
                                     scanDb.updateScan(updatedTag)
@@ -619,13 +659,13 @@ class MainActivity : ComponentActivity() {
                         AddTagDialog(
                             showTagNumber = addTagModeActive.value,
                             showWeight = weightInActive.value,
-                            onSave = { visualTagNumber, weight ->
+                            onSave = { visualTagNumber, weight, sex ->
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
                                     scannedTags[idx] = t
                                     t
-                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight)
+                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
                                 syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
                             },
@@ -643,7 +683,7 @@ class MainActivity : ComponentActivity() {
                         AddTagDialog(
                             showTagNumber = true,
                             showWeight = true,
-                            onSave = { visualTagNumber, weight ->
+                            onSave = { visualTagNumber, weight, sex ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()
                                 val newTag = ScannedTag(
@@ -652,7 +692,8 @@ class MainActivity : ComponentActivity() {
                                     latitude = curLat,
                                     longitude = curLng,
                                     weight = weight,
-                                    visualTagNumber = visualTagNumber
+                                    visualTagNumber = visualTagNumber,
+                                    sex = sex
                                 )
                                 scannedTags.add(0, newTag)
                                 // Sync manual entry immediately
@@ -735,13 +776,15 @@ class MainActivity : ComponentActivity() {
         continuousScanState.value = false
     }
 
-    /** Loads all sessions and the combined flat scan list for My Scans. */
+    /** Loads all sessions, the combined flat scan list, and the animals list for My Scans. */
     fun refreshSavedSessions() {
         if (::scanDb.isInitialized) {
             savedSessionsForDisplay.clear()
             savedSessionsForDisplay.addAll(scanDb.getAllSessionsNewestFirst())
             allScansFlat.clear()
             allScansFlat.addAll(scanDb.getAllScansFlat())
+            animalsForDisplay.clear()
+            animalsForDisplay.addAll(scanDb.getAllAnimals())
         }
     }
 
@@ -1179,7 +1222,8 @@ class MainActivity : ComponentActivity() {
                     activeSessionId.value = id
                     id
                 }
-                scanDb.insertScan(sessId, tag)
+                // Store the vaccine that was active at THIS scan's moment (not session-wide)
+                scanDb.insertScan(sessId, tag, vaccineName = selectedVaccine.value.ifBlank { null })
                 try {
                     scanDb.upsertRfidTag(
                         tagId = tag.tagId,
@@ -1225,24 +1269,23 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                // package_uuid_b64 is still sent at the top level for backward compatibility
-                val packageUuidB64: String? = selectedMedicineId.value?.let {
+                // package_uuid_b64 for backward compat — use first medicine if multiple selected
+                val firstMedicineId = selectedMedicines.value.firstOrNull()?.id
+                val packageUuidB64: String? = firstMedicineId?.let {
                     android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
                 }
 
-                // vaccines — only included when a medicine/vaccine session is active
+                // vaccines — one VaccineEntry per selected medicine
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
-                    selectedMedicineId.value?.let { medId ->
-                        val medicineName = selectedVaccine.value.ifBlank { null } ?: return@let null
-                        listOf(
-                            vet.buffalo.scanner.api.VaccineEntry(
-                                medicineId            = medId,
-                                medicineName          = medicineName,
-                                medicinePackageUuidB64 = packageUuidB64
-                                    ?: android.util.Base64.encodeToString(medId.toString().toByteArray(), android.util.Base64.NO_WRAP),
-                                administeredByPersonId = userId,
-                                dateOfDose            = scannedAtStr
-                            )
+                    selectedMedicines.value.takeIf { it.isNotEmpty() }?.map { medicine ->
+                        vet.buffalo.scanner.api.VaccineEntry(
+                            medicineId             = medicine.id,
+                            medicineName           = medicine.name,
+                            medicinePackageUuidB64 = android.util.Base64.encodeToString(
+                                medicine.id.toString().toByteArray(), android.util.Base64.NO_WRAP
+                            ),
+                            administeredByPersonId = userId,
+                            dateOfDose             = scannedAtStr
                         )
                     }
 
@@ -1252,13 +1295,14 @@ class MainActivity : ComponentActivity() {
                 // json field — serialised as a JSON string so the server stores it verbatim.
                 // Null only when none of the three optional data points were recorded.
                 val tagJsonString: String? =
-                    if (measurements != null || vaccines != null || visualTagNumber != null) {
+                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
                             .toJson(
                                 vet.buffalo.scanner.api.TagJsonData(
                                     visualTagNumber = visualTagNumber,
+                                    sex             = tag.sex,
                                     measurements    = measurements,
                                     vaccines        = vaccines
                                 )
@@ -1268,8 +1312,8 @@ class MainActivity : ComponentActivity() {
                 val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
                     userId          = userId,
                     tagNumber       = tag.tagId.replace(" ", ""),
-                    latitude        = tag.latitude?.let  { "%.12f".format(it).toDouble() },
-                    longitude       = tag.longitude?.let { "%.12f".format(it).toDouble() },
+                    latitude        = tag.latitude?.let  { "%.12f".format(it).toDouble() } ?: 0.0,
+                    longitude       = tag.longitude?.let { "%.12f".format(it).toDouble() } ?: 0.0,
                     synced          = false,
                     scannedAt       = scannedAtStr,
                     fingerprint     = fingerprint,
@@ -1434,13 +1478,16 @@ class MainActivity : ComponentActivity() {
 
         val newTag = if (knownTag != null) {
             Log.d(TAG_LOCATION, "addTag: tag=$t found in master registry — pre-filling previous data and syncing immediately")
+            // Only carry weight / visual tag into the new scan when the matching capture mode
+            // is active. In vaccinate-only mode those fields are irrelevant for this scan;
+            // sending stale data to the API (or letting it overwrite the registry) would be wrong.
             ScannedTag(
                 id = id,
                 tagId = t,
                 latitude = lat,
                 longitude = lng,
-                weight = knownTag.weight,
-                visualTagNumber = knownTag.visualTagNumber
+                weight = if (weightInActive.value) knownTag.weight else null,
+                visualTagNumber = if (addTagModeActive.value) knownTag.visualTagNumber else null
             )
         } else {
             ScannedTag(id = id, tagId = t, latitude = lat, longitude = lng)

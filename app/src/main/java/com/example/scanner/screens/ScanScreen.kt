@@ -2,6 +2,17 @@
 
 package vet.buffalo.scanner.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.History
 
@@ -48,6 +60,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
@@ -336,26 +349,14 @@ private fun NumberedTagRow(
     onEdit: () -> Unit = {}
 ) {
     val locationText = formatLocation(tag.latitude, tag.longitude)
-    val syncColor = when (tag.syncStatus) {
-        SyncStatus.SYNCED  -> Color(0xFF2E7D32)
-        SyncStatus.FAILED  -> Color(0xFFC62828)
-        SyncStatus.PENDING -> Color(0xFFF57F17)
-    }
-    val syncBgColor = when (tag.syncStatus) {
-        SyncStatus.SYNCED  -> Color(0xFFE8F5E9)
-        SyncStatus.FAILED  -> Color(0xFFFFEBEE)
-        SyncStatus.PENDING -> Color(0xFFFFF8E1)
-    }
-    val syncLabel = when (tag.syncStatus) {
-        SyncStatus.SYNCED  -> "Synced"
-        SyncStatus.FAILED  -> "Not Synced"
-        SyncStatus.PENDING -> "Syncing..."
-    }
-    val syncIcon = when (tag.syncStatus) {
-        SyncStatus.SYNCED  -> Icons.Default.CheckCircle
-        SyncStatus.FAILED  -> Icons.Default.ErrorOutline
-        SyncStatus.PENDING -> Icons.Default.HourglassBottom
-    }
+
+    // Pulsing alpha for the pending state indicator
+    val pendingAlpha by rememberInfiniteTransition(label = "pending").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "pendingAlpha"
+    )
 
     Card(
         onClick = onEdit,
@@ -369,85 +370,101 @@ private fun NumberedTagRow(
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
         ) {
-            // ── Row 1: tag name + RFID on left, delete button on right ──
+            // ── Row 1: tag name (left), sync icon + delete button (right) ──
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    if (!tag.visualTagNumber.isNullOrBlank()) {
-                        Text(
-                            text = "Tag #${tag.visualTagNumber}",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TextPrimary,
-                            maxLines = 1
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
-                    Text("RFID", fontSize = 10.sp, color = Primary, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "Tag #${tag.visualTagNumber ?: tag.tagId.replace(" ", "")}",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = tag.tagId.replace(" ", ""),
-                        fontSize = if (tag.visualTagNumber.isNullOrBlank()) 15.sp else 12.sp,
-                        fontWeight = if (tag.visualTagNumber.isNullOrBlank()) FontWeight.Bold else FontWeight.Normal,
-                        color = if (tag.visualTagNumber.isNullOrBlank()) TextPrimary else TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = TextSecondary,
                         letterSpacing = 0.5.sp,
                         maxLines = 1
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    // ── Sync status pill — left side, below RFID ─────────
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = syncBgColor
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(syncIcon, null, tint = syncColor, modifier = Modifier.size(12.dp))
-                            Text(
-                                text = syncLabel,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = syncColor
+                }
+                // ── Sync indicator + Delete button ─────────────────────────
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    // Animated sync status icon
+                    AnimatedContent(
+                        targetState = tag.syncStatus,
+                        transitionSpec = {
+                            (fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.7f)) togetherWith
+                            (fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.7f))
+                        },
+                        label = "syncIcon"
+                    ) { status ->
+                        when (status) {
+                            SyncStatus.SYNCED -> Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = "Synced",
+                                tint = Color(0xFF2E7D32),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            SyncStatus.FAILED -> Icon(
+                                Icons.Default.Cancel,
+                                contentDescription = "Failed",
+                                tint = Color(0xFFC62828),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            SyncStatus.PENDING -> Icon(
+                                Icons.Default.HourglassBottom,
+                                contentDescription = "Syncing",
+                                tint = Color(0xFFF57F17),
+                                modifier = Modifier.size(18.dp).alpha(pendingAlpha)
                             )
                         }
                     }
-                }
-                // ── Delete button — far right ─────────────────────────────
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFB71C1C), modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFB71C1C), modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 
-            // ── Row 2: info badges (vaccine, weight) ──────────────────────
-            val hasBadges = selectedVaccine.isNotBlank() || tag.weight != null
-            if (hasBadges) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (selectedVaccine.isNotBlank()) {
+            // ── Row 2: vaccine + weight pills (no sync pill) ─────────────
+            val hasVaccine = selectedVaccine.isNotBlank()
+            val hasWeight = tag.weight != null
+            if (hasVaccine || hasWeight) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    // Vaccine badge
+                    if (hasVaccine) {
                         Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFE8F5E9)) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Vaccines, null, tint = Color(0xFF388E3C), modifier = Modifier.size(13.dp))
-                                Text("Vaccinated", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
+                                Icon(Icons.Default.Vaccines, null, tint = Color(0xFF388E3C), modifier = Modifier.size(12.dp))
+                                Text("Vaccinated", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
                             }
                         }
                     }
-                    if (tag.weight != null) {
+
+                    // Weight badge
+                    if (hasWeight) {
                         Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF3E0)) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(13.dp))
-                                Text("${"%.1f".format(tag.weight)} kg", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
+                                Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(12.dp))
+                                Text("${"%.1f".format(tag.weight)} kg", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
                             }
                         }
                     }
@@ -455,14 +472,15 @@ private fun NumberedTagRow(
             }
 
             // ── Row 3: time + location ────────────────────────────────────
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(12.dp), tint = TextSecondary)
-                    Text(formatScanTime(tag.timestamp), fontSize = 11.sp, color = TextSecondary)
+                    Text(formatScanTime(tag.timestamp), fontSize = 10.sp, color = TextSecondary)
                 }
                 if (locationText != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -539,48 +557,44 @@ private fun SessionModeChip(
 fun AddTagDialog(
     prefillVisualNumber: String = "",
     prefillWeight: Double? = null,
+    prefillSex: String? = null,
     showTagNumber: Boolean = true,
     showWeight: Boolean = true,
-    onSave: (visualTagNumber: String?, weight: Double?) -> Unit,
+    onSave: (visualTagNumber: String?, weight: Double?, sex: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var tagText by remember { mutableStateOf(prefillVisualNumber) }
-    var weightText by remember { mutableStateOf(prefillWeight?.let { "%.1f".format(it) } ?: "") }
-    var weightError by remember { mutableStateOf<String?>(null) }
-    val weightFocusRequester = remember { FocusRequester() }
+    // Weight stored as tenths of kg to avoid floating-point drift; e.g. 3855 = 385.5 kg
+    var weightTenths by remember { mutableStateOf(prefillWeight?.let { (it * 10).toInt() } ?: 0) }
+    var selectedSex by remember { mutableStateOf(prefillSex) }
     val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(Unit) {
-        if (!showTagNumber && showWeight) weightFocusRequester.requestFocus()
-    }
-
     fun save() {
-        val w = if (showWeight) weightText.trim().replace(",", ".").let {
-            if (it.isBlank()) null else it.toDoubleOrNull()
-        } else null
-        if (showWeight && weightText.isNotBlank() && w == null) {
-            weightError = "Enter a valid number"
-            return
-        }
         focusManager.clearFocus()
-        onSave(if (showTagNumber) tagText.trim().ifBlank { null } else null, w)
+        val w = if (showWeight && weightTenths > 0) weightTenths / 10.0 else null
+        onSave(if (showTagNumber) tagText.trim().ifBlank { null } else null, w, selectedSex)
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                text = when {
-                    showTagNumber && showWeight -> "Tag Details"
-                    showTagNumber -> "Tag Number"
-                    else -> "Weight"
-                },
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
+            Column {
+                Text(
+                    text = "Tag Details",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Enter the animal's information below",
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+            }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                // Tag Number
                 if (showTagNumber) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -594,18 +608,22 @@ fun AddTagDialog(
                             onValueChange = { tagText = it },
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Number,
-                                imeAction = if (showWeight) ImeAction.Next else ImeAction.Done
+                                imeAction = ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { weightFocusRequester.requestFocus() },
-                                onDone = { save() }
-                            ),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("e.g. 5") }
+                            placeholder = { Text("e.g. 5") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Primary,
+                                unfocusedBorderColor = Color(0xFFDDDDDD)
+                            ),
+                            shape = RoundedCornerShape(10.dp)
                         )
                     }
                 }
+
+                // Weight stepper — no keyboard at all
                 if (showWeight) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -614,22 +632,118 @@ fun AddTagDialog(
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary
                         )
-                        OutlinedTextField(
-                            value = weightText,
-                            onValueChange = { weightText = it; weightError = null },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { save() }),
-                            singleLine = true,
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusRequester(weightFocusRequester),
-                            placeholder = { Text("e.g. 385.5") },
-                            isError = weightError != null,
-                            supportingText = weightError?.let { e -> { Text(e, color = Color(0xFFC62828)) } }
-                        )
+                                .height(52.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Minus button
+                            IconButton(
+                                onClick = { if (weightTenths > 0) weightTenths -= 5 },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(Color(0xFFF0F0F0), RoundedCornerShape(10.dp))
+                            ) {
+                                Text("−", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            }
+                            // Value display
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 4.dp)
+                                    .background(Color(0xFFF7F7F7), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (weightTenths == 0) "0.0" else "%.1f".format(weightTenths / 10.0),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (weightTenths == 0) TextSecondary else TextPrimary
+                                )
+                            }
+                            // Plus button
+                            IconButton(
+                                onClick = { weightTenths += 5 },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(Color(0xFFF0F0F0), RoundedCornerShape(10.dp))
+                            ) {
+                                Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                // Sex selector
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Sex",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Bull / Male
+                        val maleSelected = selectedSex == "M"
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { selectedSex = if (maleSelected) null else "M" }
+                                .background(
+                                    if (maleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF7F7F7),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .then(
+                                    if (maleSelected) Modifier.padding(1.dp) else Modifier.padding(1.dp)
+                                )
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("♂", fontSize = 24.sp, color = if (maleSelected) Primary else TextSecondary)
+                                Text(
+                                    "Bull / Male",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (maleSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (maleSelected) Primary else TextSecondary
+                                )
+                            }
+                        }
+                        // Cow / Female
+                        val femaleSelected = selectedSex == "F"
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { selectedSex = if (femaleSelected) null else "F" }
+                                .background(
+                                    if (femaleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF7F7F7),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .padding(1.dp)
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("♀", fontSize = 24.sp, color = if (femaleSelected) Primary else TextSecondary)
+                                Text(
+                                    "Cow / Female",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (femaleSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (femaleSelected) Primary else TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -637,12 +751,14 @@ fun AddTagDialog(
         confirmButton = {
             Button(
                 onClick = { save() },
-                colors = ButtonDefaults.buttonColors(containerColor = Primary)
-            ) { Text("Save") }
+                colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("Save", fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
-        }
+        },
+        shape = RoundedCornerShape(16.dp)
     )
 }
 

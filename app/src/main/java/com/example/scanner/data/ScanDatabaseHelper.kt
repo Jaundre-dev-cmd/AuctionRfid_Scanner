@@ -8,11 +8,12 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 9
+private const val DB_VERSION = 12
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
 private const val TABLE_RFID_TAGS = "rfid_tags"
+private const val TABLE_ANIMALS = "animals"
 
 /**
  * A previously-seen RFID tag from the master registry.
@@ -52,6 +53,23 @@ data class ScanSession(
 )
 
 /**
+ * A single animal record — populated from the server API.
+ * The table is created now so it is ready to receive data when the API integration is built.
+ */
+data class AnimalRecord(
+    val id: String,                    // server-side animal UUID
+    val rfidTag: String?,              // RFID ear-tag number
+    val visualTag: String?,            // printed tag number
+    val name: String?,                 // animal name / identifier
+    val breed: String?,                // breed description
+    val sex: String?,                  // "M" / "F"
+    val dateOfBirth: String?,          // ISO date string yyyy-MM-dd
+    val farmId: String?,               // which farm this animal belongs to
+    val status: String?,               // active / inactive / sold / deceased
+    val lastUpdated: Long              // unix ms — when this record was last fetched
+)
+
+/**
  * Local SQLite database. Each "Save scan" creates a new session (file); My Scans lists sessions
  * and opening one shows the scans inside.
  */
@@ -81,6 +99,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 visual_tag_number TEXT,
                 sync_status TEXT NOT NULL DEFAULT 'PENDING',
                 cached_payload TEXT,
+                vaccine_name TEXT,
+                sex TEXT,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -102,6 +122,22 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 weight REAL,
                 first_scanned_at INTEGER NOT NULL,
                 last_scanned_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_ANIMALS (
+                id TEXT PRIMARY KEY,
+                rfid_tag TEXT,
+                visual_tag TEXT,
+                name TEXT,
+                breed TEXT,
+                sex TEXT,
+                date_of_birth TEXT,
+                farm_id TEXT,
+                status TEXT,
+                last_updated INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -195,6 +231,40 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
         }
+        if (oldVersion < 10) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_ANIMALS (
+                    id TEXT PRIMARY KEY,
+                    rfid_tag TEXT,
+                    visual_tag TEXT,
+                    name TEXT,
+                    breed TEXT,
+                    sex TEXT,
+                    date_of_birth TEXT,
+                    farm_id TEXT,
+                    status TEXT,
+                    last_updated INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
+        if (oldVersion < 11) {
+            // Per-scan vaccine name — allows mid-session vaccination changes to be tracked correctly.
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN vaccine_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 12) {
+            // Animal sex ("M" / "F") recorded at scan time.
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN sex TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
     }
 
     /**
@@ -214,9 +284,10 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
 
     /**
      * Inserts (or replaces) a single scan row into an existing session.
-     * Safe to call multiple times with the same scan.id — uses CONFLICT_REPLACE.
+     * [vaccineName] captures which vaccine(s) were active at scan time — independent of session-level
+     * vaccine_name — so mid-session vaccination changes are tracked per-scan correctly.
      */
-    fun insertScan(sessionId: String, scan: ScannedTag) {
+    fun insertScan(sessionId: String, scan: ScannedTag, vaccineName: String? = null) {
         writableDatabase.insertWithOnConflict(
             TABLE_SCANS, null,
             ContentValues().apply {
@@ -229,6 +300,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
                 if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
                 put("sync_status", scan.syncStatus.name)
+                if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
+                if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
@@ -301,6 +374,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
                 if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
                 if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
+                if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
                 put("sync_status", scan.syncStatus.name)
             },
             "id = ?",
@@ -382,7 +456,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
@@ -397,6 +471,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val weightIdx  = cursor.getColumnIndex("weight")
             val visualIdx  = cursor.getColumnIndex("visual_tag_number")
             val syncIdx    = cursor.getColumnIndex("sync_status")
+            val sexIdx     = cursor.getColumnIndex("sex")
             while (cursor.moveToNext()) {
                 val lat    = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
                 val lng    = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
@@ -405,6 +480,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 val status = if (syncIdx < 0 || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
                              else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
                                  .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
+                val sex    = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx)
                 result.add(
                     ScannedTag(
                         id = cursor.getString(idIdx),
@@ -414,7 +490,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         longitude = lng,
                         weight = wt,
                         visualTagNumber = visual,
-                        syncStatus = status
+                        syncStatus = status,
+                        sex = sex
                     )
                 )
             }
@@ -482,31 +559,38 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             SELECT
                 c.id, c.tag_id, c.timestamp, c.latitude, c.longitude,
                 c.weight, c.visual_tag_number, c.sync_status,
-                s.created_at AS sess_created,
-                s.vaccine_name
+                c.vaccine_name AS scan_vaccine,
+                s.created_at  AS sess_created,
+                s.vaccine_name AS sess_vaccine
             FROM $TABLE_SCANS c
             JOIN $TABLE_SESSIONS s ON s.id = c.session_id
             ORDER BY c.timestamp DESC
             """.trimIndent(),
             null
         ).use { cursor ->
-            val idIdx       = cursor.getColumnIndexOrThrow("id")
-            val tagIdx      = cursor.getColumnIndexOrThrow("tag_id")
-            val tsIdx       = cursor.getColumnIndexOrThrow("timestamp")
-            val latIdx      = cursor.getColumnIndexOrThrow("latitude")
-            val lngIdx      = cursor.getColumnIndexOrThrow("longitude")
-            val weightIdx   = cursor.getColumnIndex("weight")
-            val visualIdx   = cursor.getColumnIndex("visual_tag_number")
-            val syncIdx     = cursor.getColumnIndex("sync_status")
-            val sessDateIdx = cursor.getColumnIndexOrThrow("sess_created")
-            val vaccIdx     = cursor.getColumnIndex("vaccine_name")
+            val idIdx          = cursor.getColumnIndexOrThrow("id")
+            val tagIdx         = cursor.getColumnIndexOrThrow("tag_id")
+            val tsIdx          = cursor.getColumnIndexOrThrow("timestamp")
+            val latIdx         = cursor.getColumnIndexOrThrow("latitude")
+            val lngIdx         = cursor.getColumnIndexOrThrow("longitude")
+            val weightIdx      = cursor.getColumnIndex("weight")
+            val visualIdx      = cursor.getColumnIndex("visual_tag_number")
+            val syncIdx        = cursor.getColumnIndex("sync_status")
+            val sessDateIdx    = cursor.getColumnIndexOrThrow("sess_created")
+            val scanVaccIdx    = cursor.getColumnIndex("scan_vaccine")
+            val sessVaccIdx    = cursor.getColumnIndex("sess_vaccine")
             while (cursor.moveToNext()) {
-                val lat    = if (cursor.isNull(latIdx))                          null else cursor.getDouble(latIdx)
-                val lng    = if (cursor.isNull(lngIdx))                          null else cursor.getDouble(lngIdx)
-                val wt     = if (weightIdx < 0 || cursor.isNull(weightIdx))      null else cursor.getDouble(weightIdx)
-                val visual = if (visualIdx < 0 || cursor.isNull(visualIdx))      null else cursor.getString(visualIdx)
-                val vacc   = if (vaccIdx < 0   || cursor.isNull(vaccIdx))        null else cursor.getString(vaccIdx)
-                val status = if (syncIdx < 0   || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
+                val lat    = if (cursor.isNull(latIdx))                              null else cursor.getDouble(latIdx)
+                val lng    = if (cursor.isNull(lngIdx))                              null else cursor.getDouble(lngIdx)
+                val wt     = if (weightIdx < 0   || cursor.isNull(weightIdx))        null else cursor.getDouble(weightIdx)
+                val visual = if (visualIdx < 0   || cursor.isNull(visualIdx))        null else cursor.getString(visualIdx)
+                // Per-scan vaccine_name takes priority — falls back to session-level for older rows
+                val vacc   = when {
+                    scanVaccIdx >= 0 && !cursor.isNull(scanVaccIdx) -> cursor.getString(scanVaccIdx)
+                    sessVaccIdx >= 0 && !cursor.isNull(sessVaccIdx) -> cursor.getString(sessVaccIdx)
+                    else -> null
+                }
+                val status = if (syncIdx < 0 || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
                              else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
                                  .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
                 result.add(
@@ -559,7 +643,10 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     /**
      * Insert or update the master RFID tag record.
      * - [first_scanned_at] is preserved from the original insert; never overwritten.
-     * - [visual_tag_number] and [weight] are always updated to the latest values.
+     * - [visual_tag_number] and [weight] are only updated when a non-null value is provided.
+     *   This is intentional: if a scan mode (e.g. Vaccinate-only) does not capture weight or
+     *   a visual tag number, we must NOT erase data that was set by a previous scan mode
+     *   (e.g. Add Tag + Weight In). Null means "not captured this time", not "clear the value".
      * The buffer [scans] table is handled separately and may contain many rows per tag_id.
      */
     fun upsertRfidTag(tagId: String, visualTagNumber: String?, weight: Double?, timestamp: Long) {
@@ -576,10 +663,12 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             }
             db.insertWithOnConflict(TABLE_RFID_TAGS, null, insertValues, SQLiteDatabase.CONFLICT_IGNORE)
 
-            // Always update the mutable fields with the latest values.
+            // Update mutable fields — but only overwrite weight and visual_tag_number when
+            // the caller supplies a real value. A null here means "this scan didn't capture
+            // this field", so we leave whatever was stored by a previous scan mode intact.
             val updateValues = ContentValues().apply {
-                if (visualTagNumber != null) put("visual_tag_number", visualTagNumber) else putNull("visual_tag_number")
-                if (weight != null) put("weight", weight) else putNull("weight")
+                if (visualTagNumber != null) put("visual_tag_number", visualTagNumber)
+                if (weight != null) put("weight", weight)
                 put("last_scanned_at", timestamp)
             }
             db.update(TABLE_RFID_TAGS, updateValues, "tag_id = ?", arrayOf(tagId))
@@ -652,6 +741,76 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         ).use { cursor ->
             cursor.moveToFirst()
             return cursor.getInt(0) > 0
+        }
+    }
+
+    // ── Animals table ─────────────────────────────────────────────────────────
+
+    /**
+     * Returns all animals stored locally, ordered by last_updated descending.
+     * The table is populated by the future API sync; it starts empty.
+     */
+    fun getAllAnimals(): List<AnimalRecord> {
+        val result = mutableListOf<AnimalRecord>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM $TABLE_ANIMALS ORDER BY last_updated DESC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    AnimalRecord(
+                        id           = cursor.getString(cursor.getColumnIndexOrThrow("id")),
+                        rfidTag      = cursor.getString(cursor.getColumnIndexOrThrow("rfid_tag")),
+                        visualTag    = cursor.getString(cursor.getColumnIndexOrThrow("visual_tag")),
+                        name         = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                        breed        = cursor.getString(cursor.getColumnIndexOrThrow("breed")),
+                        sex          = cursor.getString(cursor.getColumnIndexOrThrow("sex")),
+                        dateOfBirth  = cursor.getString(cursor.getColumnIndexOrThrow("date_of_birth")),
+                        farmId       = cursor.getString(cursor.getColumnIndexOrThrow("farm_id")),
+                        status       = cursor.getString(cursor.getColumnIndexOrThrow("status")),
+                        lastUpdated  = cursor.getLong(cursor.getColumnIndexOrThrow("last_updated"))
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Inserts or replaces a single animal record (upsert by server id).
+     * Call this when syncing data from the animals API endpoint.
+     */
+    fun upsertAnimal(animal: AnimalRecord) {
+        writableDatabase.insertWithOnConflict(
+            TABLE_ANIMALS, null,
+            ContentValues().apply {
+                put("id", animal.id)
+                if (animal.rfidTag != null) put("rfid_tag", animal.rfidTag) else putNull("rfid_tag")
+                if (animal.visualTag != null) put("visual_tag", animal.visualTag) else putNull("visual_tag")
+                if (animal.name != null) put("name", animal.name) else putNull("name")
+                if (animal.breed != null) put("breed", animal.breed) else putNull("breed")
+                if (animal.sex != null) put("sex", animal.sex) else putNull("sex")
+                if (animal.dateOfBirth != null) put("date_of_birth", animal.dateOfBirth) else putNull("date_of_birth")
+                if (animal.farmId != null) put("farm_id", animal.farmId) else putNull("farm_id")
+                if (animal.status != null) put("status", animal.status) else putNull("status")
+                put("last_updated", animal.lastUpdated)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    /**
+     * Replaces the entire animals table with data from the API.
+     * Use this after a full sync — clears stale records first.
+     */
+    fun replaceAllAnimals(animals: List<AnimalRecord>) {
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_ANIMALS, null, null)
+            animals.forEach { upsertAnimal(it) }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
         }
     }
 }
