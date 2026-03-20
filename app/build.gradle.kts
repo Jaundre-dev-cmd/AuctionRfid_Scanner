@@ -33,6 +33,12 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Force 32-bit mode so libserial_port.so (armeabi-v7a only) is found on 64-bit devices.
+        // Android runs the app in 32-bit compatibility mode when the APK contains no arm64 libs.
+        ndk {
+            abiFilters += "armeabi-v7a"
+        }
+
         // Optional override via gradle.properties: FIREBASE_WEB_CLIENT_ID=123...apps.googleusercontent.com
         buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"$firebaseWebClientId\"")
     }
@@ -77,6 +83,13 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    // Strip all arm64/x86_64 native libs from the APK so Android installs the app
+    // in 32-bit mode and finds libserial_port.so in lib/armeabi-v7a.
+    packaging {
+        jniLibs {
+            excludes += setOf("**/arm64-v8a/**", "**/x86_64/**", "**/x86/**")
+        }
     }
 }
 

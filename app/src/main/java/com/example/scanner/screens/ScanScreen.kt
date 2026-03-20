@@ -22,10 +22,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Cancel
@@ -258,7 +263,7 @@ fun ScanScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 80.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(scannedTags.size, key = { index -> scannedTags[index].id }) { index ->
@@ -435,12 +440,40 @@ private fun NumberedTagRow(
                 }
             }
 
-            // ── Row 2: vaccine + weight pills (no sync pill) ─────────────
+            // ── Row 2: sex + vaccine + weight pills ──────────────────────
             val hasVaccine = selectedVaccine.isNotBlank()
             val hasWeight = tag.weight != null
-            if (hasVaccine || hasWeight) {
+            val hasSex = tag.sex != null
+            if (hasSex || hasVaccine || hasWeight) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    // Sex badge
+                    if (hasSex) {
+                        val isMale = tag.sex == "M"
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isMale) Color(0xFFE3F2FD) else Color(0xFFFCE4EC)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    if (isMale) "♂" else "♀",
+                                    fontSize = 11.sp,
+                                    color = if (isMale) Color(0xFF1565C0) else Color(0xFFC2185B)
+                                )
+                                Text(
+                                    if (isMale) "Male" else "Female",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isMale) Color(0xFF1565C0) else Color(0xFFC2185B)
+                                )
+                            }
+                        }
+                    }
+
                     // Vaccine badge
                     if (hasVaccine) {
                         Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFE8F5E9)) {
@@ -549,9 +582,11 @@ private fun SessionModeChip(
 }
 
 /**
- * Unified single-tile entry dialog — combines tag number and weight into one screen.
- * Fields are shown conditionally based on which modes are active.
- * Keyboard "Next/→" moves focus from tag number to weight automatically.
+ * Full-screen tag entry page — rendered as an overlay in the main Compose window (NOT a Dialog).
+ * This avoids all Dialog-window quirks: system bars stay hidden, keyboard dismissal works
+ * reliably, and the layout fills the entire screen on every device.
+ *
+ * Field order: Tag Number → Sex → Weight; tapping Sex auto-scrolls to Weight.
  */
 @Composable
 fun AddTagDialog(
@@ -564,45 +599,68 @@ fun AddTagDialog(
     onDismiss: () -> Unit
 ) {
     var tagText by remember { mutableStateOf(prefillVisualNumber) }
-    // Weight stored as tenths of kg to avoid floating-point drift; e.g. 3855 = 385.5 kg
-    var weightTenths by remember { mutableStateOf(prefillWeight?.let { (it * 10).toInt() } ?: 0) }
+    var weightText by remember {
+        mutableStateOf(if (prefillWeight != null && prefillWeight > 0) "%.1f".format(prefillWeight) else "")
+    }
     var selectedSex by remember { mutableStateOf(prefillSex) }
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+
+    fun dismissKeyboard() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     fun save() {
-        focusManager.clearFocus()
-        val w = if (showWeight && weightTenths > 0) weightTenths / 10.0 else null
+        dismissKeyboard()
+        val w = if (showWeight) weightText.toDoubleOrNull()?.takeIf { it > 0.0 } else null
         onSave(if (showTagNumber) tagText.trim().ifBlank { null } else null, w, selectedSex)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text(
-                    text = "Tag Details",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "Enter the animal's information below",
-                    fontSize = 13.sp,
-                    color = TextSecondary
-                )
+    // Full-screen white surface in the same Compose window as the app —
+    // no Dialog window tricks, so system bars stay hidden and keyboard works reliably.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+        ) {
+            // ── Top bar ──────────────────────────────────────────────────────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { dismissKeyboard(); onDismiss() }) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF424242))
+                }
+                Column(modifier = Modifier.padding(start = 8.dp)) {
+                    Text("Tag Details", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = TextPrimary)
+                    Text("Enter the animal's information below", fontSize = 13.sp, color = TextSecondary)
+                }
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                // Tag Number
+            HorizontalDivider(color = Color(0xFFEEEEEE))
+
+            // ── Scrollable fields ─────────────────────────────────────────────
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 24.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(28.dp)
+            ) {
+                // 1. Tag Number
                 if (showTagNumber) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Tag Number",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Tag Number", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                         OutlinedTextField(
                             value = tagText,
                             onValueChange = { tagText = it },
@@ -610,156 +668,128 @@ fun AddTagDialog(
                                 keyboardType = KeyboardType.Number,
                                 imeAction = ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("e.g. 5") },
+                            placeholder = { Text("e.g. 5", color = TextSecondary) },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Primary,
                                 unfocusedBorderColor = Color(0xFFDDDDDD)
                             ),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
                         )
                     }
                 }
 
-                // Weight stepper — no keyboard at all
-                if (showWeight) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Weight (kg)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Minus button
-                            IconButton(
-                                onClick = { if (weightTenths > 0) weightTenths -= 5 },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(Color(0xFFF0F0F0), RoundedCornerShape(10.dp))
-                            ) {
-                                Text("−", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                            }
-                            // Value display
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .padding(horizontal = 4.dp)
-                                    .background(Color(0xFFF7F7F7), RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (weightTenths == 0) "0.0" else "%.1f".format(weightTenths / 10.0),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (weightTenths == 0) TextSecondary else TextPrimary
-                                )
-                            }
-                            // Plus button
-                            IconButton(
-                                onClick = { weightTenths += 5 },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(Color(0xFFF0F0F0), RoundedCornerShape(10.dp))
-                            ) {
-                                Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                            }
-                        }
-                    }
-                }
-
-                // Sex selector
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Sex",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Bull / Male
+                // 2. Sex — always shown; tapping scrolls to Weight below
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sex", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val maleSelected = selectedSex == "M"
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { selectedSex = if (maleSelected) null else "M" }
+                                .clickable {
+                                    selectedSex = if (maleSelected) null else "M"
+                                    if (showWeight && selectedSex != null) {
+                                        coroutineScope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                                    }
+                                }
                                 .background(
-                                    if (maleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF7F7F7),
-                                    RoundedCornerShape(12.dp)
+                                    if (maleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
+                                    RoundedCornerShape(14.dp)
                                 )
-                                .then(
-                                    if (maleSelected) Modifier.padding(1.dp) else Modifier.padding(1.dp)
-                                )
-                                .padding(vertical = 14.dp),
+                                .padding(vertical = 28.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text("♂", fontSize = 24.sp, color = if (maleSelected) Primary else TextSecondary)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("♂", fontSize = 32.sp, color = if (maleSelected) Primary else Color(0xFF9E9E9E))
                                 Text(
-                                    "Bull / Male",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (maleSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (maleSelected) Primary else TextSecondary
+                                    "Bull / Male", fontSize = 13.sp,
+                                    fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (maleSelected) Primary else Color(0xFF9E9E9E)
                                 )
                             }
                         }
-                        // Cow / Female
                         val femaleSelected = selectedSex == "F"
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { selectedSex = if (femaleSelected) null else "F" }
+                                .clickable {
+                                    selectedSex = if (femaleSelected) null else "F"
+                                    if (showWeight && selectedSex != null) {
+                                        coroutineScope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                                    }
+                                }
                                 .background(
-                                    if (femaleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF7F7F7),
-                                    RoundedCornerShape(12.dp)
+                                    if (femaleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
+                                    RoundedCornerShape(14.dp)
                                 )
-                                .padding(1.dp)
-                                .padding(vertical = 14.dp),
+                                .padding(vertical = 28.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text("♀", fontSize = 24.sp, color = if (femaleSelected) Primary else TextSecondary)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("♀", fontSize = 32.sp, color = if (femaleSelected) Primary else Color(0xFF9E9E9E))
                                 Text(
-                                    "Cow / Female",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (femaleSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (femaleSelected) Primary else TextSecondary
+                                    "Cow / Female", fontSize = 13.sp,
+                                    fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (femaleSelected) Primary else Color(0xFF9E9E9E)
                                 )
                             }
                         }
                     }
                 }
+
+                // 3. Weight — below sex so auto-scroll reveals it after sex selection
+                if (showWeight) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Weight (kg)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        OutlinedTextField(
+                            value = weightText,
+                            onValueChange = { weightText = it },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("e.g. 385.5", color = TextSecondary) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Primary,
+                                unfocusedBorderColor = Color(0xFFDDDDDD)
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
+                        )
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { save() },
-                colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                shape = RoundedCornerShape(10.dp)
-            ) { Text("Save", fontWeight = FontWeight.SemiBold) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
-        },
-        shape = RoundedCornerShape(16.dp)
-    )
+
+            // ── Bottom action bar — always visible ────────────────────────────
+            HorizontalDivider(color = Color(0xFFEEEEEE))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { dismissKeyboard(); onDismiss() }) {
+                    Text("Cancel", fontSize = 15.sp, color = TextSecondary)
+                }
+                Button(
+                    onClick = { save() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(48.dp).widthIn(min = 120.dp)
+                ) {
+                    Text("Save", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
 }
 
 /**

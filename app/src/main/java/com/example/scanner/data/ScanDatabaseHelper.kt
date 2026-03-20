@@ -287,7 +287,16 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      * [vaccineName] captures which vaccine(s) were active at scan time — independent of session-level
      * vaccine_name — so mid-session vaccination changes are tracked per-scan correctly.
      */
-    fun insertScan(sessionId: String, scan: ScannedTag, vaccineName: String? = null) {
+    /**
+     * Insert (or replace) a single scan. [cachedPayload] should always be supplied so
+     * the background retry loop can re-send this scan if the initial upload fails.
+     */
+    fun insertScan(
+        sessionId: String,
+        scan: ScannedTag,
+        vaccineName: String? = null,
+        cachedPayload: String? = null
+    ) {
         writableDatabase.insertWithOnConflict(
             TABLE_SCANS, null,
             ContentValues().apply {
@@ -302,6 +311,9 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 put("sync_status", scan.syncStatus.name)
                 if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
+                // Store payload immediately so the retry loop can pick this up even if the
+                // first upload attempt fails before updateCachedPayload is called separately.
+                if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )

@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -390,32 +391,24 @@ class MainActivity : ComponentActivity() {
                                                 color = Primary
                                             )
                                         }
-                                        // Scanning status indicator — custom signal icon on left if vaccination active
-                                        if (selectedSection == AppSection.VACCINATION) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                val scannerActive = isScannerArmedAndReady(
-                                                    status = serialStatusState.value,
-                                                    isArmed = continuousScanState.value
-                                                )
-                                                Image(
-                                                    painter = painterResource(id = vet.buffalo.scanner.R.drawable.ic_scanner_signal),
-                                                    contentDescription = "Scanning",
-                                                    modifier = Modifier.size(22.dp),
-                                                    colorFilter = ColorFilter.tint(
-                                                        if (scannerActive) Color(0xFF2E7D32) else Color(0xFFC62828)
-                                                    )
-                                                )
-                                            }
-                                        }
                                         Spacer(modifier = Modifier.weight(1f))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
+                                            // WiFi/scanner status icon — shown next to GPS/SIG
+                                            if (selectedSection == AppSection.VACCINATION) {
+                                                val scannerActive = isScannerArmedAndReady(
+                                                    status = serialStatusState.value,
+                                                    isArmed = continuousScanState.value
+                                                )
+                                                Icon(
+                                                    imageVector = if (scannerActive) Icons.Default.Wifi else Icons.Default.WifiOff,
+                                                    contentDescription = if (scannerActive) "Scanning Active" else "Scanner Standby",
+                                                    modifier = Modifier.size(26.dp).padding(end = 8.dp),
+                                                    tint = if (scannerActive) Color(0xFF2E7D32) else Color(0xFFC62828)
+                                                )
+                                            }
                                             Column(
                                                 verticalArrangement = Arrangement.spacedBy(1.dp),
                                                 horizontalAlignment = Alignment.Start
@@ -1210,42 +1203,13 @@ class MainActivity : ComponentActivity() {
      * Safe to call multiple times for the same tag (DB uses REPLACE, API is idempotent per run).
      */
     private fun syncTagImmediately(tag: ScannedTag) {
-        // ── 1. Local DB ─────────────────────────────────────────────────────
-        // The entire DB block is wrapped in try-catch so that ANY database error
-        // (missing table, locked DB, etc.) never prevents the API upload below.
-        if (::scanDb.isInitialized) {
-            try {
-                val sessId = activeSessionId.value ?: run {
-                    val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
-                        .format(java.util.Date())
-                    val id = scanDb.createSession(name, vaccineName = selectedVaccine.value.ifBlank { null })
-                    activeSessionId.value = id
-                    id
-                }
-                // Store the vaccine that was active at THIS scan's moment (not session-wide)
-                scanDb.insertScan(sessId, tag, vaccineName = selectedVaccine.value.ifBlank { null })
-                try {
-                    scanDb.upsertRfidTag(
-                        tagId = tag.tagId,
-                        visualTagNumber = tag.visualTagNumber,
-                        weight = tag.weight,
-                        timestamp = tag.timestamp
-                    )
-                } catch (e: Exception) {
-                    Log.e(TAG_LOCATION, "syncTagImmediately: rfid_tags upsert failed for tag=${tag.tagId}", e)
-                }
-                refreshSavedSessions()
-            } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "syncTagImmediately: local DB error for tag=${tag.tagId} — API upload will still proceed", e)
-            }
-        }
-        // ── 2. Upload to API — use lifecycleScope so UI state updates are safe ──
+        // Everything runs inside a single lifecycleScope coroutine so the payload is built
+        // BEFORE the DB insert — guaranteeing the retry loop always has something to re-send.
         lifecycleScope.launch {
             fun updateStatus(newStatus: SyncStatus) {
-                // Must be on main thread — lifecycleScope guarantees this
                 val idx = scannedTags.indexOfFirst { it.id == tag.id }
                 if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = newStatus)
-                Log.d(TAG_LOCATION, "syncTagImmediately: status set to $newStatus for tag=${tag.tagId}")
+                Log.d(TAG_LOCATION, "syncTagImmediately: status=$newStatus tag=${tag.tagId}")
             }
             try {
                 val (fingerprint, fingerprintHash) = DeviceFingerprint.get(this@MainActivity)
@@ -1258,7 +1222,6 @@ class MainActivity : ComponentActivity() {
                 }
                 val scannedAtStr = isoFmt.format(java.util.Date(tag.timestamp))
 
-                // measurements — only included when a weight was actually recorded
                 val measurements: List<vet.buffalo.scanner.api.MeasurementEntry>? =
                     tag.weight?.let { w ->
                         listOf(
@@ -1269,13 +1232,11 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                // package_uuid_b64 for backward compat — use first medicine if multiple selected
                 val firstMedicineId = selectedMedicines.value.firstOrNull()?.id
                 val packageUuidB64: String? = firstMedicineId?.let {
                     android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
                 }
 
-                // vaccines — one VaccineEntry per selected medicine
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
                     selectedMedicines.value.takeIf { it.isNotEmpty() }?.map { medicine ->
                         vet.buffalo.scanner.api.VaccineEntry(
@@ -1289,11 +1250,8 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                // visual tag number — only included when the user entered a printed tag number
                 val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
 
-                // json field — serialised as a JSON string so the server stores it verbatim.
-                // Null only when none of the three optional data points were recorded.
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null) {
                         com.google.gson.GsonBuilder()
@@ -1312,8 +1270,9 @@ class MainActivity : ComponentActivity() {
                 val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
                     userId          = userId,
                     tagNumber       = tag.tagId.replace(" ", ""),
-                    latitude        = tag.latitude?.let  { "%.12f".format(it).toDouble() } ?: 0.0,
-                    longitude       = tag.longitude?.let { "%.12f".format(it).toDouble() } ?: 0.0,
+                    // Server requires float (not null) — fall back to 0.0 when GPS has no fix
+                    latitude        = tag.latitude ?: 0.0,
+                    longitude       = tag.longitude ?: 0.0,
                     synced          = false,
                     scannedAt       = scannedAtStr,
                     fingerprint     = fingerprint,
@@ -1321,37 +1280,81 @@ class MainActivity : ComponentActivity() {
                     packageUuidB64  = packageUuidB64,
                     json            = tagJsonString
                 )
-                // Persist payload so the retry loop can re-send it if this attempt fails
+
+                // Build payload before DB write — this way it is ALWAYS stored alongside the scan
+                // row so the retry loop can re-send the tag even if the first upload fails.
                 val cachedPayload = retryGson.toJson(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
                 )
+
+                // ── 1. Local DB — insert scan WITH payload in one IO block ─────────────
                 if (::scanDb.isInitialized) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        scanDb.updateCachedPayload(tag.id, cachedPayload)
+                    // Resolve (or create) session on the Main thread so state update is safe
+                    val sessId = activeSessionId.value ?: run {
+                        val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
+                            .format(java.util.Date())
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            scanDb.createSession(name, vaccineName = selectedVaccine.value.ifBlank { null })
+                        }.also { activeSessionId.value = it }
                     }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            // insertScan now stores cachedPayload atomically — retry loop can
+                            // re-send this tag immediately if this upload attempt fails.
+                            scanDb.insertScan(
+                                sessionId    = sessId,
+                                scan         = tag,
+                                vaccineName  = selectedVaccine.value.ifBlank { null },
+                                cachedPayload = cachedPayload
+                            )
+                            scanDb.upsertRfidTag(
+                                tagId           = tag.tagId,
+                                visualTagNumber = tag.visualTagNumber,
+                                weight          = tag.weight,
+                                timestamp       = tag.timestamp
+                            )
+                        } catch (e: Exception) {
+                            Log.e(TAG_LOCATION, "syncTagImmediately: DB write failed for tag=${tag.tagId}", e)
+                        }
+                    }
+                    refreshSavedSessions()
                 }
+
+                // ── 2. Upload to API ──────────────────────────────────────────────────
                 val resp = vet.buffalo.scanner.api.authApi.bulkScan(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
                 )
                 if (resp.isSuccessful) {
                     Log.d(TAG_LOCATION, "syncTagImmediately: ✓ ${resp.code()} for tag=${tag.tagId}")
                     updateStatus(SyncStatus.SYNCED)
-                    if (::scanDb.isInitialized) scanDb.updateSyncStatus(tag.id, SyncStatus.SYNCED)
-                } else {
-                    val errorBody = try { resp.errorBody()?.string() } catch (_: Exception) { null } ?: "(empty)"
-                    Log.w(TAG_LOCATION, "syncTagImmediately: ✗ HTTP ${resp.code()} for tag=${tag.tagId} — server said: $errorBody")
                     android.widget.Toast.makeText(
                         this@MainActivity,
-                        "Sync failed (${resp.code()}): $errorBody",
-                        android.widget.Toast.LENGTH_LONG
+                        "Tag ${tag.tagId} sent to database ✓",
+                        android.widget.Toast.LENGTH_SHORT
                     ).show()
+                    if (::scanDb.isInitialized) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            scanDb.updateSyncStatus(tag.id, SyncStatus.SYNCED)
+                        }
+                    }
+                } else {
+                    val errorBody = try { resp.errorBody()?.string() } catch (_: Exception) { null } ?: "(empty)"
+                    Log.e(TAG_LOCATION, "syncTagImmediately: ✗ HTTP ${resp.code()} for tag=${tag.tagId} body=$errorBody")
                     updateStatus(SyncStatus.FAILED)
-                    if (::scanDb.isInitialized) scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
+                    if (::scanDb.isInitialized) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG_LOCATION, "syncTagImmediately: exception for tag=${tag.tagId}", e)
                 updateStatus(SyncStatus.FAILED)
-                if (::scanDb.isInitialized) scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
+                if (::scanDb.isInitialized) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
+                    }
+                }
             }
         }
     }
@@ -1389,9 +1392,15 @@ class MainActivity : ComponentActivity() {
         var anySucceeded = false
         for (p in pending) {
             try {
-                val request = retryGson.fromJson(
+                val rawRequest = retryGson.fromJson(
                     p.cachedPayload,
                     vet.buffalo.scanner.api.BulkScanRequest::class.java
+                )
+                // Patch null lat/lng — server's PHP declares these as float (not nullable)
+                val request = vet.buffalo.scanner.api.BulkScanRequest(
+                    tags = rawRequest.tags.map { t ->
+                        t.copy(latitude = t.latitude ?: 0.0, longitude = t.longitude ?: 0.0)
+                    }
                 )
                 val resp = vet.buffalo.scanner.api.authApi.bulkScan(request)
                 if (resp.isSuccessful) {
@@ -1420,6 +1429,13 @@ class MainActivity : ComponentActivity() {
     private fun addTag(tagId: String) {
         val t = tagId.trim()
         if (t.isBlank()) return
+
+        // Block new scans while the tag details dialog is waiting for user input.
+        // The user must press Save or Cancel before the next tag can be registered.
+        if (pendingAddTagId.value != null) {
+            Toast.makeText(this, "Finish the current entry first", Toast.LENGTH_SHORT).show()
+            return
+        }
 
         // ── 1. Same-session dedup (in-memory list) ──────────────────────────
         if (scannedTags.any { tag -> tag.tagId == t }) {
