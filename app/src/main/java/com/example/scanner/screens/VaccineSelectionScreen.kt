@@ -91,11 +91,6 @@ fun VaccineSelectionScreen(
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
-            Text(
-                text = "Choose one or more medicines for this session",
-                fontSize = 12.sp,
-                color = TextSecondary
-            )
         }
 
         HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)

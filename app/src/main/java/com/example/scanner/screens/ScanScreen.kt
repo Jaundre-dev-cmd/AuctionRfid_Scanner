@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+)
 
 package vet.buffalo.scanner.screens
 
@@ -17,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -133,53 +138,25 @@ fun ScanScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            .clickable { showExpanded = !showExpanded }
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Chips inline (first chip always visible)
-                        FlowRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            allChips.forEach { (label, isVaccine) ->
-                                SessionModeChip(
-                                    label = label,
-                                    icon = if (isVaccine) Icons.Default.Vaccines else null,
-                                    onRemove = { onRemoveFunction(label) }
-                                )
-                            }
-                        }
-
-                        // Expand/collapse toggle
-                        IconButton(
-                            onClick = { showExpanded = !showExpanded },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                if (showExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandMore,
-                                contentDescription = "Toggle details",
-                                tint = Primary,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .then(
-                                        if (showExpanded)
-                                            Modifier.graphicsLayer { rotationZ = 180f }
-                                        else Modifier
-                                    )
-                            )
-                        }
-
-                        // + Add button
-                        Box(
+                        Text(
+                            text = "View Active Activities",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Default.ExpandMore,
+                            contentDescription = "Toggle",
+                            tint = Primary,
                             modifier = Modifier
-                                .size(28.dp)
-                                .background(Primary, CircleShape)
-                                .clickable { onAddFunction() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        }
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = if (showExpanded) 180f else 0f }
+                        )
                     }
 
                     // ── Expandable detail list (NOT a popup — stays in same window) ──
@@ -232,6 +209,29 @@ fun ScanScreen(
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
+                            }
+                            // Add Function row at the bottom of the panel
+                            HorizontalDivider(color = Color(0xFFEEEEEE))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onAddFunction(); showExpanded = false }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = Primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Add Function",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Primary
+                                )
                             }
                             Spacer(Modifier.height(4.dp))
                         }
@@ -385,6 +385,13 @@ private fun NumberedTagRow(
         label = "pendingAlpha"
     )
 
+    // Status bar colour — drives the left accent bar on the card
+    val statusBarColor = when (tag.syncStatus) {
+        SyncStatus.SYNCED  -> Color(0xFF2E7D32)
+        SyncStatus.FAILED  -> Color(0xFFC62828)
+        SyncStatus.PENDING -> Color(0xFFF57F17).copy(alpha = pendingAlpha)
+    }
+
     Card(
         onClick = onEdit,
         modifier = Modifier.fillMaxWidth(),
@@ -392,10 +399,21 @@ private fun NumberedTagRow(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = RoundedCornerShape(12.dp)
     ) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            // ── Coloured left accent bar ─────────────────────────────────
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(
+                        statusBarColor,
+                        RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
+                    )
+            )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+                .weight(1f)
+                .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
         ) {
             // ── Row 1: tag name (left), sync icon + delete button (right) ──
             Row(
@@ -462,7 +480,7 @@ private fun NumberedTagRow(
                 }
             }
 
-            // ── Row 2: sex + vaccine + weight pills ──────────────────────
+            // ── Row 2: sex + vaccine + weight + DOB pills ────────────────
             val hasVaccine = selectedVaccine.isNotBlank()
             val hasWeight = tag.weight != null
             val hasSex = tag.sex != null
@@ -473,11 +491,11 @@ private fun NumberedTagRow(
                     if (hasSex) {
                         val isMale = tag.sex == "M"
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = if (isMale) Color(0xFFE3F2FD) else Color(0xFFFCE4EC)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -488,7 +506,7 @@ private fun NumberedTagRow(
                                 )
                                 Text(
                                     if (isMale) "Male" else "Female",
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (isMale) Color(0xFF1565C0) else Color(0xFFC2185B)
                                 )
@@ -498,31 +516,33 @@ private fun NumberedTagRow(
 
                     // Vaccine badge
                     if (hasVaccine) {
-                        Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFE8F5E9)) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE8F5E9)) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Vaccines, null, tint = Color(0xFF388E3C), modifier = Modifier.size(12.dp))
-                                Text("Vaccinated", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
+                                Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF388E3C), modifier = Modifier.size(12.dp))
+                                Text("Vaccinated", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
                             }
                         }
                     }
 
                     // Weight badge
                     if (hasWeight) {
-                        Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF3E0)) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFFF3E0)) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(12.dp))
-                                Text("${tag.weight!!.toInt()} kg", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
+                                Text("${tag.weight!!.toInt()} kg", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
                             }
                         }
                     }
+
+                    // DOB is stored but not shown on the card
                 }
             }
 
@@ -544,7 +564,8 @@ private fun NumberedTagRow(
                     }
                 }
             }
-        }
+        } // end content Column
+        } // end Row (bar + content)
     }
 }
 
@@ -604,20 +625,27 @@ private fun SessionModeChip(
 }
 
 /**
- * Full-screen tag entry page — rendered as an overlay in the main Compose window (NOT a Dialog).
- * This avoids all Dialog-window quirks: system bars stay hidden, keyboard dismissal works
- * reliably, and the layout fills the entire screen on every device.
+ * Full-screen tag entry overlay.
  *
- * Field order: Tag Number → Weight → Sex.
+ * All four fields are always visible and always editable — the user can tap any field
+ * and type freely regardless of which session functions are active.
+ *
+ * [activeWeight] and [activeDob] control only the keyboard "Next" routing:
+ * - Tag Number → Weight (if activeWeight) → DOB (if activeDob) → dismiss keyboard
+ * This means pressing Next skips fields that aren't part of the active session,
+ * while still allowing the user to tap and fill them in manually.
+ *
+ * Field order: Tag Number → Weight → DOB → Sex.
  */
 @Composable
 fun AddTagDialog(
     prefillVisualNumber: String = "",
     prefillWeight: Double? = null,
     prefillSex: String? = null,
-    showTagNumber: Boolean = true,
-    showWeight: Boolean = true,
-    onSave: (visualTagNumber: String?, weight: Double?, sex: String?) -> Unit,
+    prefillDob: String? = null,
+    activeWeight: Boolean = true,
+    activeDob: Boolean = false,
+    onSave: (visualTagNumber: String?, weight: Double?, sex: String?, dob: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var tagText by remember { mutableStateOf(prefillVisualNumber) }
@@ -625,11 +653,47 @@ fun AddTagDialog(
         mutableStateOf(if (prefillWeight != null && prefillWeight > 0) prefillWeight.toInt().toString() else "")
     }
     var selectedSex by remember { mutableStateOf(prefillSex) }
+    var dobText by remember {
+        mutableStateOf(prefillDob?.let { iso ->
+            runCatching {
+                val parts = iso.split("-")
+                "${parts[0].takeLast(2)}/${parts[1]}/${parts[2]}"
+            }.getOrDefault("")
+        } ?: "")
+    }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
+
+    val tagFocusRequester    = remember { FocusRequester() }
     val weightFocusRequester = remember { FocusRequester() }
+    val dobFocusRequester    = remember { FocusRequester() }
+
+    // Pixel offsets to scroll to when each field gains focus.
+    // Weight is the 2nd field; DOB is the 3rd.  Calculated once from density so they
+    // are correct on every screen size without hardcoded pixel values.
+    val density = LocalDensity.current
+    val weightScrollPx = remember(density) { with(density) { 120.dp.roundToPx() } }
+    val dobScrollPx    = remember(density) { with(density) { 240.dp.roundToPx() } }
+
+    // Auto-focus Tag Number immediately so the keyboard opens as soon as the overlay appears.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(150)
+        tagFocusRequester.requestFocus()
+    }
+
+    fun focusNext(requester: FocusRequester) = requester.requestFocus()
+
+    fun parseDob(text: String): String? {
+        val digits = text.filter { it.isDigit() }
+        if (digits.length != 6) return null
+        val yy = digits.substring(0, 2)
+        val mm = digits.substring(2, 4).toIntOrNull() ?: return null
+        val dd = digits.substring(4, 6).toIntOrNull() ?: return null
+        if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null
+        return "20$yy-%02d-%02d".format(mm, dd)
+    }
 
     fun dismissKeyboard() {
         focusManager.clearFocus()
@@ -638,12 +702,14 @@ fun AddTagDialog(
 
     fun save() {
         dismissKeyboard()
-        val w = if (showWeight) weightText.toDoubleOrNull()?.takeIf { it > 0.0 } else null
-        onSave(if (showTagNumber) tagText.trim().ifBlank { null } else null, w, selectedSex)
+        onSave(
+            tagText.trim().ifBlank { null },
+            weightText.toDoubleOrNull()?.takeIf { it > 0.0 },
+            selectedSex,
+            parseDob(dobText)
+        )
     }
 
-    // Full-screen white surface in the same Compose window as the app —
-    // no Dialog window tricks, so system bars stay hidden and keyboard works reliably.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -681,71 +747,116 @@ fun AddTagDialog(
                 verticalArrangement = Arrangement.spacedBy(28.dp)
             ) {
                 // 1. Tag Number
-                if (showTagNumber) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Tag Number", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        OutlinedTextField(
-                            value = tagText,
-                            onValueChange = { tagText = it },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = if (showWeight) ImeAction.Next else ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { weightFocusRequester.requestFocus() },
-                                onDone = { dismissKeyboard() }
-                            ),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("e.g. 5", color = TextSecondary) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Primary,
-                                unfocusedBorderColor = Color(0xFFDDDDDD)
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tag Number", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    OutlinedTextField(
+                        value = tagText,
+                        onValueChange = { tagText = it },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = if (activeWeight || activeDob) ImeAction.Next else ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = {
+                                when {
+                                    activeWeight -> focusNext(weightFocusRequester)
+                                    activeDob    -> focusNext(dobFocusRequester)
+                                    else         -> dismissKeyboard()
+                                }
+                            },
+                            onDone = { dismissKeyboard() }
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(tagFocusRequester),
+                        placeholder = { Text("e.g. 5", color = TextSecondary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Primary,
+                            unfocusedBorderColor = Color(0xFFDDDDDD)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
+                    )
                 }
 
                 // 2. Weight
-                if (showWeight) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Weight (kg)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        OutlinedTextField(
-                            value = weightText,
-                            onValueChange = { weightText = it },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(weightFocusRequester)
-                                .onFocusChanged { state ->
-                                    if (state.isFocused) {
-                                        // Keyboard is animating in — wait for it to settle,
-                                        // then scroll so the weight field sits above it.
-                                        coroutineScope.launch {
-                                            kotlinx.coroutines.delay(350)
-                                            scrollState.animateScrollTo(scrollState.maxValue)
-                                        }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Weight (kg)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    OutlinedTextField(
+                        value = weightText,
+                        onValueChange = { weightText = it },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = if (activeDob) ImeAction.Next else ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusNext(dobFocusRequester) },
+                            onDone = { dismissKeyboard() }
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(weightFocusRequester)
+                            .onFocusChanged { fs ->
+                                if (fs.isFocused) {
+                                    coroutineScope.launch {
+                                        kotlinx.coroutines.delay(600)
+                                        scrollState.animateScrollTo(weightScrollPx)
                                     }
-                                },
-                            placeholder = { Text("e.g. 385", color = TextSecondary) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Primary,
-                                unfocusedBorderColor = Color(0xFFDDDDDD)
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
-                        )
-                    }
+                                }
+                            },
+                        placeholder = { Text("e.g. 385", color = TextSecondary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Primary,
+                            unfocusedBorderColor = Color(0xFFDDDDDD)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
+                    )
                 }
 
-                // 3. Sex
+                // 3. DOB
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Date of Birth (yy/mm/dd)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    OutlinedTextField(
+                        value = dobText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(6)
+                            dobText = when {
+                                digits.length > 4 -> "${digits.substring(0,2)}/${digits.substring(2,4)}/${digits.substring(4)}"
+                                digits.length > 2 -> "${digits.substring(0,2)}/${digits.substring(2)}"
+                                else -> digits
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(dobFocusRequester)
+                            .onFocusChanged { fs ->
+                                if (fs.isFocused) {
+                                    coroutineScope.launch {
+                                        kotlinx.coroutines.delay(600)
+                                        scrollState.animateScrollTo(dobScrollPx)
+                                    }
+                                }
+                            },
+                        placeholder = { Text("e.g. 24/03/15", color = TextSecondary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Primary,
+                            unfocusedBorderColor = Color(0xFFDDDDDD)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp)
+                    )
+                }
+
+                // 4. Sex
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Sex", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -795,7 +906,7 @@ fun AddTagDialog(
                 }
             }
 
-            // ── Bottom action bar — always visible ────────────────────────────
+            // ── Bottom action bar ─────────────────────────────────────────────
             HorizontalDivider(color = Color(0xFFEEEEEE))
             Row(
                 modifier = Modifier

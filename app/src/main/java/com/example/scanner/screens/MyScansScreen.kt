@@ -45,6 +45,8 @@ private val COL_SYNC_WT = 120.dp
 private val COL_TAG     = 60.dp
 private val COL_RFID    = 150.dp
 private val COL_VACCINE = 100.dp
+private val COL_SEX     = 60.dp
+private val COL_DOB     = 90.dp
 private val COL_LAT     = 108.dp
 private val COL_LNG     = 108.dp
 private val COL_DATE    = 110.dp
@@ -174,6 +176,8 @@ private fun ScannedHeader(hScroll: ScrollState) {
         HCell("Tag #",     COL_TAG)
         HCell("RFID",      COL_RFID)
         HCell("Vaccine",   COL_VACCINE)
+        HCell("Sex",       COL_SEX)
+        HCell("DOB",       COL_DOB)
         HCell("Latitude",  COL_LAT)
         HCell("Longit.",   COL_LNG)
         HCell("Date/Time", COL_DATE)
@@ -200,6 +204,19 @@ private fun ScannedRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll:
         DCell(
             row.vaccineName ?: "—", COL_VACCINE,
             color = if (row.vaccineName != null) Color(0xFF388E3C) else TextSecondary
+        )
+        DCell(
+            when (tag.sex) { "M" -> "Male"; "F" -> "Female"; else -> "—" }, COL_SEX,
+            color = when (tag.sex) { "M" -> Color(0xFF1565C0); "F" -> Color(0xFFC2185B); else -> TextSecondary }
+        )
+        DCell(
+            tag.dob?.let { iso ->
+                runCatching {
+                    val parts = iso.split("-")
+                    "${parts[0].takeLast(2)}/${parts[1]}/${parts[2]}"
+                }.getOrDefault(iso)
+            } ?: "—", COL_DOB,
+            color = if (tag.dob != null) Color(0xFF6A1B9A) else TextSecondary
         )
         DCell(tag.latitude?.let  { "%.6f".format(it) } ?: "—", COL_LAT, mono = true, size = 11.sp)
         DCell(tag.longitude?.let { "%.6f".format(it) } ?: "—", COL_LNG, mono = true, size = 11.sp)

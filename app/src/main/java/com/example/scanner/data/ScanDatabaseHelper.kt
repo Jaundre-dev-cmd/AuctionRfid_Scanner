@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 12
+private const val DB_VERSION = 13
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -101,6 +101,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 cached_payload TEXT,
                 vaccine_name TEXT,
                 sex TEXT,
+                dob TEXT,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -258,9 +259,15 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             }
         }
         if (oldVersion < 12) {
-            // Animal sex ("M" / "F") recorded at scan time.
             try {
                 db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN sex TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 13) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN dob TEXT")
             } catch (e: Exception) {
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
@@ -311,8 +318,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 put("sync_status", scan.syncStatus.name)
                 if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
-                // Store payload immediately so the retry loop can pick this up even if the
-                // first upload attempt fails before updateCachedPayload is called separately.
+                if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
                 if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
             },
             SQLiteDatabase.CONFLICT_REPLACE
@@ -387,6 +393,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
                 if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
+                if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
                 put("sync_status", scan.syncStatus.name)
             },
             "id = ?",
@@ -468,7 +475,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
@@ -484,6 +491,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val visualIdx  = cursor.getColumnIndex("visual_tag_number")
             val syncIdx    = cursor.getColumnIndex("sync_status")
             val sexIdx     = cursor.getColumnIndex("sex")
+            val dobIdx     = cursor.getColumnIndex("dob")
             while (cursor.moveToNext()) {
                 val lat    = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
                 val lng    = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
@@ -493,6 +501,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                              else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
                                  .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
                 val sex    = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx)
+                val dob    = if (dobIdx < 0 || cursor.isNull(dobIdx)) null else cursor.getString(dobIdx)
                 result.add(
                     ScannedTag(
                         id = cursor.getString(idIdx),
@@ -503,7 +512,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         weight = wt,
                         visualTagNumber = visual,
                         syncStatus = status,
-                        sex = sex
+                        sex = sex,
+                        dob = dob
                     )
                 )
             }

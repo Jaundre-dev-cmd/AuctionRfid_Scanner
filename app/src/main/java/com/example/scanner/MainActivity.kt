@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocationOn
@@ -98,7 +99,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, ADD_TAG }
+private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, ADD_TAG, DOB }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -124,8 +125,10 @@ data class ScannedTag(
     val visualTagNumber: String? = null,
     /** Whether this tag has been successfully uploaded to the server buffer table. */
     val syncStatus: SyncStatus = SyncStatus.PENDING,
-    /** Animal sex — "M" for Bull/Male, "F" for Cow/Female, null if not recorded. */
-    val sex: String? = null
+    /** Animal sex — "M" for Male, "F" for Female, null if not recorded. */
+    val sex: String? = null,
+    /** Date of birth in ISO format "yyyy-MM-dd", null if not recorded. */
+    val dob: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,6 +202,8 @@ class MainActivity : ComponentActivity() {
     private val pendingAddTagId = mutableStateOf<String?>(null)
     /** True when Add Tag mode is active. */
     private val addTagModeActive = mutableStateOf(false)
+    /** True when DOB mode is active — shows the DOB field in the tag entry dialog. */
+    private val dobActive = mutableStateOf(false)
 
     /** The currently selected vaccine name (class-level so syncTagImmediately can read it). */
     private val selectedVaccine = mutableStateOf("")
@@ -318,11 +323,12 @@ class MainActivity : ComponentActivity() {
                 // selectedVaccine / selectedMedicineId are class-level mutableStateOf — read below with .value
                 var activeFunctions by remember { mutableStateOf(setOf<AppSection>()) }
                 var addingFunctionToSession by remember { mutableStateOf(false) }
-                // Sync Weight In / Add Tag active states so addTag() can check them
+                // Sync Weight In / Add Tag / DOB active states so addTag() can check them
                 SideEffect {
                     val inScanScreen = selectedSection == AppSection.VACCINATION
                     weightInActive.value = AppSection.WEIGHT_IN in activeFunctions && inScanScreen
                     addTagModeActive.value = AppSection.ADD_TAG in activeFunctions && inScanScreen
+                    dobActive.value = AppSection.DOB in activeFunctions && inScanScreen
                 }
                 // Declared here so they're accessible from both the ScanScreen call and the dialogs below
                 var showManualAddDialog by remember { mutableStateOf(false) }
@@ -411,6 +417,7 @@ class MainActivity : ComponentActivity() {
                                                     AppSection.WEIGHT_IN -> "Weight In"
                                                     AppSection.MY_SCANS -> "My Scans"
                                                     AppSection.ADD_TAG -> "Add Tag"
+                                                    AppSection.DOB -> "DOB"
                                                 },
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 18.sp,
@@ -482,16 +489,25 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        LaunchedEffect(selectedSection) {
+                        // Scanner must ONLY be active when:
+                        //   1. The user is on the scan screen (VACCINATION), AND
+                        //   2. No tag-entry dialog is open (pendingAddTagId == null), AND
+                        //   3. No edit dialog is open (editingTag == null), AND
+                        //   4. No manual-add dialog is open
+                        val dialogOpen = pendingAddTagId.value != null || editingTag != null || showManualAddDialog
+                        LaunchedEffect(selectedSection, dialogOpen) {
                             val activity = context as? MainActivity
                             activity?.currentSectionForLocation = selectedSection
-                            if (selectedSection == AppSection.VACCINATION) {
+                            if (selectedSection == AppSection.VACCINATION && !dialogOpen) {
                                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                                     activity?.startLocationUpdates()
                                 }
                                 activity?.startContinuousScan()
-                            } else if (selectedSection != AppSection.VACCINE_SELECTION) {
-                                activity?.stopLocationUpdates()
+                            } else {
+                                // Stop scanning on every other screen AND whenever any dialog is open
+                                if (selectedSection != AppSection.VACCINATION) {
+                                    activity?.stopLocationUpdates()
+                                }
                                 activity?.stopContinuousScan()
                             }
                             if (selectedSection == AppSection.MY_SCANS) {
@@ -545,6 +561,7 @@ class MainActivity : ComponentActivity() {
                                             when (section) {
                                                 AppSection.WEIGHT_IN -> "Weight In"
                                                 AppSection.ADD_TAG -> "Add Tag"
+                                                AppSection.DOB -> "DOB"
                                                 else -> null
                                             }
                                         },
@@ -576,7 +593,8 @@ class MainActivity : ComponentActivity() {
                                             activeFunctions = activeFunctions - AppSection.VACCINATION
                                         } else when (label) {
                                             "Weight In" -> activeFunctions = activeFunctions - AppSection.WEIGHT_IN
-                                            "Add Tag" -> activeFunctions = activeFunctions - AppSection.ADD_TAG
+                                            "Add Tag"   -> activeFunctions = activeFunctions - AppSection.ADD_TAG
+                                            "DOB"       -> activeFunctions = activeFunctions - AppSection.DOB
                                         }
                                         if (activeFunctions.isEmpty()) selectedSection = AppSection.HOME
                                     },
@@ -586,7 +604,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 AppSection.WEIGHT_IN -> WeightInScreen()
-                                AppSection.ADD_TAG -> { /* ADD_TAG always routes through VACCINATION */ }
+                                AppSection.ADD_TAG -> { /* routes through VACCINATION */ }
+                                AppSection.DOB -> { /* routes through VACCINATION */ }
                                 AppSection.MY_SCANS -> MyScansScreen(
                                     allScans = allScansFlat,
                                     animals = animalsForDisplay,
@@ -650,16 +669,14 @@ class MainActivity : ComponentActivity() {
                             prefillVisualNumber = tagToEdit.visualTagNumber ?: "",
                             prefillWeight = tagToEdit.weight,
                             prefillSex = tagToEdit.sex,
-                            showTagNumber = true,
-                            showWeight = true,
-                            onSave = { visualTagNumber, weight, sex ->
+                            prefillDob = tagToEdit.dob,
+                            onSave = { visualTagNumber, weight, sex, dob ->
                                 val idx = scannedTags.indexOfFirst { it.id == tagToEdit.id }
                                 val updatedTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
                                     scannedTags[idx] = t
                                     t
-                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
-                                // Update local DB (the scan was already inserted; update fields in place)
+                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
                                 if (::scanDb.isInitialized) {
                                     scanDb.updateScan(updatedTag)
                                     refreshSavedSessions()
@@ -676,15 +693,15 @@ class MainActivity : ComponentActivity() {
 
                     if (pendingAddTag != null) {
                         AddTagDialog(
-                            showTagNumber = addTagModeActive.value,
-                            showWeight = weightInActive.value,
-                            onSave = { visualTagNumber, weight, sex ->
+                            activeWeight = AppSection.WEIGHT_IN in activeFunctions,
+                            activeDob    = AppSection.DOB in activeFunctions,
+                            onSave = { visualTagNumber, weight, sex, dob ->
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
                                     scannedTags[idx] = t
                                     t
-                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex)
+                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
                                 syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
                             },
@@ -700,9 +717,9 @@ class MainActivity : ComponentActivity() {
                         val curLat = latestLocation.value?.latitude ?: manualLocation.value?.first
                         val curLng = latestLocation.value?.longitude ?: manualLocation.value?.second
                         AddTagDialog(
-                            showTagNumber = true,
-                            showWeight = true,
-                            onSave = { visualTagNumber, weight, sex ->
+                            activeWeight = AppSection.WEIGHT_IN in activeFunctions,
+                            activeDob    = AppSection.DOB in activeFunctions,
+                            onSave = { visualTagNumber, weight, sex, dob ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()
                                 val newTag = ScannedTag(
@@ -712,10 +729,10 @@ class MainActivity : ComponentActivity() {
                                     longitude = curLng,
                                     weight = weight,
                                     visualTagNumber = visualTagNumber,
-                                    sex = sex
+                                    sex = sex,
+                                    dob = dob
                                 )
                                 scannedTags.add(0, newTag)
-                                // Sync manual entry immediately
                                 syncTagImmediately(newTag)
                                 showManualAddDialog = false
                             },
@@ -769,6 +786,9 @@ class MainActivity : ComponentActivity() {
             startContinuousScan()
             return
         }
+        // Hardware trigger is a no-op on any screen other than the scan screen
+        if (currentSection.value != AppSection.VACCINATION) return
+
         if (continuousScanState.value) {
             stopContinuousScan()
         } else {
@@ -938,7 +958,8 @@ class MainActivity : ComponentActivity() {
                 manualUpdateStatus.value = null
             }
         } catch (_: Exception) { }
-        if (currentSectionForLocation == AppSection.VACCINATION) {
+        // Only restart scanning if on the scan screen AND no dialog is waiting for user input
+        if (currentSectionForLocation == AppSection.VACCINATION && pendingAddTagId.value == null) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 startLocationUpdates()
             }
@@ -1279,7 +1300,7 @@ class MainActivity : ComponentActivity() {
                 val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
 
                 val tagJsonString: String? =
-                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null) {
+                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
@@ -1287,6 +1308,7 @@ class MainActivity : ComponentActivity() {
                                 vet.buffalo.scanner.api.TagJsonData(
                                     visualTagNumber = visualTagNumber,
                                     sex             = tag.sex,
+                                    dateOfBirth     = tag.dob,
                                     measurements    = measurements,
                                     vaccines        = vaccines
                                 )
@@ -1453,6 +1475,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addTag(tagId: String) {
+        // Hard gate: tags must NEVER be registered unless the user is on the scan screen.
+        // This prevents scans triggered by the hardware button on the vaccine-selection page,
+        // home screen, or any other screen from accidentally creating records.
+        if (currentSection.value != AppSection.VACCINATION) return
+
         // Strip ALL whitespace — the RFID reader sometimes emits tag IDs with internal spaces
         // (e.g. "900 2470031725623"). The server rejects anything that isn't a contiguous string.
         val t = tagId.filter { !it.isWhitespace() }
@@ -1721,6 +1748,24 @@ private fun HomeMenuScreen(
                 enabled = !addTagDisabled,
                 modifier = Modifier.weight(1f)
             )
+            val dobDisabled = isAddingToSession && AppSection.DOB in currentActiveFunctions
+            HomeFunctionCard(
+                title = "DOB",
+                icon = Icons.Default.AccessTime,
+                selected = AppSection.DOB in selected,
+                onToggle = {
+                    if (!dobDisabled) selected = if (AppSection.DOB in selected)
+                        selected - AppSection.DOB else selected + AppSection.DOB
+                },
+                enabled = !dobDisabled,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             if (!isAddingToSession) {
                 // My Scans card — matches HomeFunctionCard layout exactly
                 Card(
