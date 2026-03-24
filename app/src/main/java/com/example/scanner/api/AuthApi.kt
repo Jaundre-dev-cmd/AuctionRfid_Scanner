@@ -6,6 +6,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 // ── Firebase Identity Toolkit REST API (no Play Services required) ──────────
@@ -125,31 +126,41 @@ data class VaccineEntry(
  *   - visual_tag_number → only when a printed tag number was entered
  *   - measurements      → only when a weight was recorded
  *   - vaccines          → only when a medicine/vaccine session is active
+ *
+ * person_id / bunr_id: duplicated here and on [BulkScanTag] so backends that only persist from
+ * the decoded `json` column still receive the same IDs as Postman/tests (top-level + inner string).
  */
 data class TagJsonData(
     @SerializedName("visual_tag_number") val visualTagNumber: String? = null,
     @SerializedName("sex")               val sex: String? = null,
     @SerializedName("date_of_birth")     val dateOfBirth: String? = null,
     @SerializedName("measurements")      val measurements: List<MeasurementEntry>? = null,
-    @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null
+    @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null,
+    @SerializedName("person_id")         val personId: Long? = null,
+    @SerializedName("bunr_id")           val bunrId: Long? = null
 )
 
-/** A single tag entry for POST /scan-tags/bulk-scan */
+/**
+ * A single tag entry for POST /scan-tags/bulk-scan.
+ * Field order and JSON names align with `scanning_animals_buffer` rows (e.g. medicine_package_uuid_b64).
+ */
 data class BulkScanTag(
-    @SerializedName("user_id")          val userId: Long?,
-    @SerializedName("tag_number")       val tagNumber: String,
-    @SerializedName("latitude")         val latitude: Double?,
-    @SerializedName("longitude")        val longitude: Double?,
-    @SerializedName("synced")           val synced: Boolean = false,
-    @SerializedName("scanned_at")       val scannedAt: String,
-    @SerializedName("fingerprint")      val fingerprint: String,
-    @SerializedName("fingerprint_hash") val fingerprintHash: String,
-    @SerializedName("package_uuid_b64") val packageUuidB64: String? = null,
+    @SerializedName("user_id")                   val userId: Long?,
+    @SerializedName("tag_number")                val tagNumber: String,
+    @SerializedName("scanned_at")                val scannedAt: String,
+    @SerializedName("synced")                   val synced: Boolean = false,
+    @SerializedName("latitude")                  val latitude: Double?,
+    @SerializedName("longitude")                 val longitude: Double?,
+    @SerializedName("fingerprint")               val fingerprint: String,
+    @SerializedName("fingerprint_hash")         val fingerprintHash: String,
+    @SerializedName(value = "medicine_package_uuid_b64", alternate = ["package_uuid_b64"])
+    val medicinePackageUuidB64: String? = null,
     /**
      * Serialised as a JSON string (not a nested object) so the server stores it in its json column as-is.
-     * Null when no weight, no visual tag number, and no vaccine is recorded for this scan.
      */
-    @SerializedName("json")             val json: String? = null
+    @SerializedName("json")                     val json: String? = null,
+    @SerializedName("person_id")               val personId: Long? = null,
+    @SerializedName("bunr_id")                  val bunrId: Long? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */
@@ -209,11 +220,41 @@ interface AuthApi {
 
     @GET("persons/get-user-persons")
     suspend fun getUserPersons(): Response<JsonObject>
+
+    @GET("farms/get-person-farms")
+    suspend fun getPersonFarms(@Query("personId") personId: Long): Response<JsonObject>
+
+    @POST("qr-auth/initiate")
+    suspend fun qrAuthInitiate(): Response<QrAuthInitiateResponse>
+
+    @GET("qr-auth/status")
+    suspend fun qrAuthStatus(@Query("qr_token") qrToken: String): Response<QrAuthStatusResponse>
+
+    @GET("qr-auth/approve/{token}")
+    suspend fun qrAuthApprove(@Path("token") token: String): Response<JsonObject>
 }
 
 data class RegisterDeviceRequest(
     @SerializedName("fingerprint") val fingerprint: String,
     @SerializedName("tag")         val tag: String
+)
+
+// ── QR Auth ──────────────────────────────────────────────────────────────────
+
+data class QrAuthInitiateResponse(
+    @SerializedName("qr_token") val qrToken: String
+)
+
+data class QrAuthStatusUser(
+    val id: Long? = null,
+    val email: String? = null,
+    val name: String? = null
+)
+
+data class QrAuthStatusResponse(
+    val status: String,
+    @SerializedName("bearer_token") val bearerToken: String? = null,
+    val user: QrAuthStatusUser? = null
 )
 
 /** Try to get string from JSON object with any of the given keys (e.g. "name", "userName"). */

@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
@@ -95,11 +96,11 @@ private suspend fun loadLogoBitmapFromAsset(context: android.content.Context): B
 fun LoginScreen(
     sessionManager: SessionManager,
     onDismiss: () -> Unit,
-    onKeepBarsHidden: () -> Unit = {}
+    onKeepBarsHidden: () -> Unit = {},
+    onQrLogin: () -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var rememberMe by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -179,25 +180,24 @@ fun LoginScreen(
                     .padding(bottom = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
-                // Logo from PDF asset (Logo (1) 1 3.pdf) — fallback to drawable if PDF fails to load
                 if (logoBitmap.value != null) {
                     Image(
                         bitmap = logoBitmap.value!!,
                         contentDescription = "Buffalo Analytics logo",
-                        modifier = Modifier.size(200.dp),
+                        modifier = Modifier.size(130.dp),
                         contentScale = ContentScale.Fit
                     )
                 } else {
                     Image(
                         painter = painterResource(R.drawable.logo_buffalo_analytics),
                         contentDescription = "Buffalo Analytics logo",
-                        modifier = Modifier.size(200.dp),
+                        modifier = Modifier.size(130.dp),
                         contentScale = ContentScale.Fit
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -311,39 +311,6 @@ fun LoginScreen(
                     }
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Remember me + Forgot password
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = rememberMe,
-                            onCheckedChange = { rememberMe = it },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = LoginAccent,
-                                uncheckedColor = LoginDivider,
-                                checkmarkColor = LoginTextPrimary
-                            )
-                        )
-                        Text(
-                            "Remember me",
-                            fontSize = 14.sp,
-                            color = LoginTextPrimary
-                        )
-                    }
-                    Text(
-                        "Forgot password?",
-                        fontSize = 13.sp,
-                        color = LoginAccent,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { /* TODO */ }
-                    )
-                }
-
                 errorMessage?.let { msg ->
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -399,26 +366,70 @@ fun LoginScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginDivider, thickness = 1.dp)
+                    Text(
+                        "  or  ",
+                        fontSize = 13.sp,
+                        color = LoginTextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginDivider, thickness = 1.dp)
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
 
                 // Continue with Google — only shown when Google Play Services is available
-                if (!googlePlayAvailable) return@Column
+                if (googlePlayAvailable) {
+                    OutlinedButton(
+                        onClick = {
+                            if (activity == null) {
+                                errorMessage = "Cannot start Google sign-in from this screen."
+                                return@OutlinedButton
+                            }
+                            val intent = getGoogleSignInIntent(activity)
+                            if (intent != null) {
+                                errorMessage = null
+                                isLoading = true
+                                googleSignInLauncher.launch(intent)
+                            } else {
+                                errorMessage = "Google Sign-In not available — check your Firebase configuration."
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = LoginTextPrimary,
+                            containerColor = LoginGoogleButtonBg
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LoginDivider)
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_google_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            "Continue with Google",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
 
                 OutlinedButton(
-                    onClick = {
-                        if (activity == null) {
-                            errorMessage = "Cannot start Google sign-in from this screen."
-                            return@OutlinedButton
-                        }
-                        val intent = getGoogleSignInIntent(activity)
-                        if (intent != null) {
-                            errorMessage = null
-                            isLoading = true
-                            googleSignInLauncher.launch(intent)
-                        } else {
-                            errorMessage = "Google Sign-In not available — check your Firebase configuration."
-                        }
-                    },
+                    onClick = onQrLogin,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -430,14 +441,15 @@ fun LoginScreen(
                     ),
                     border = androidx.compose.foundation.BorderStroke(1.dp, LoginDivider)
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_google_logo),
+                    Icon(
+                        Icons.Default.QrCode2,
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(24.dp),
+                        tint = LoginAccent
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        "Continue with Google",
+                        "Login with QR Code",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium
                     )

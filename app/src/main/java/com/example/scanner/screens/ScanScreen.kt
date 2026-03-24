@@ -742,10 +742,6 @@ fun AddTagDialog(
                 IconButton(onClick = { dismissKeyboard(); onDismiss() }) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF424242))
                 }
-                Column(modifier = Modifier.padding(start = 8.dp)) {
-                    Text("Tag Details", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = TextPrimary)
-                    Text("Enter the animal's information below", fontSize = 13.sp, color = TextSecondary)
-                }
             }
             HorizontalDivider(color = Color(0xFFEEEEEE))
 
@@ -777,10 +773,12 @@ fun AddTagDialog(
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(tagFocusRequester),
-                        placeholder = { Text("Tag #", color = TextSecondary) },
+                        label = { Text("Tag", fontSize = 13.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Primary,
-                            unfocusedBorderColor = Color(0xFFDDDDDD)
+                            unfocusedBorderColor = Color(0xFFDDDDDD),
+                            focusedLabelColor = Primary,
+                            unfocusedLabelColor = TextSecondary
                         ),
                         shape = RoundedCornerShape(10.dp),
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp)
@@ -798,19 +796,13 @@ fun AddTagDialog(
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
-                            .focusRequester(weightFocusRequester)
-                            .onFocusChanged { fs ->
-                                if (fs.isFocused) {
-                                    coroutineScope.launch {
-                                        kotlinx.coroutines.delay(300)
-                                        scrollState.animateScrollTo(weightScrollPx)
-                                    }
-                                }
-                            },
-                        placeholder = { Text("Weight kg", color = TextSecondary) },
+                            .focusRequester(weightFocusRequester),
+                        label = { Text("Weight kg", fontSize = 13.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Primary,
-                            unfocusedBorderColor = Color(0xFFDDDDDD)
+                            unfocusedBorderColor = Color(0xFFDDDDDD),
+                            focusedLabelColor = Primary,
+                            unfocusedLabelColor = TextSecondary
                         ),
                         shape = RoundedCornerShape(10.dp),
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp)

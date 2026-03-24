@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
@@ -90,7 +91,11 @@ import vet.buffalo.scanner.screens.MyPersonsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.AddTagDialog
+import vet.buffalo.scanner.screens.QrAuthScreen
+import vet.buffalo.scanner.screens.SettingsScreen
 import vet.buffalo.scanner.screens.WeightInScreen
+import vet.buffalo.scanner.screens.FarmSelectionScreen
+import vet.buffalo.scanner.screens.FarmSelection
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
 import java.util.*
@@ -100,7 +105,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB }
+private enum class AppSection { HOME, FARM_SELECTION, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB, SETTINGS }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -153,6 +158,10 @@ class MainActivity : ComponentActivity() {
     /** Animals loaded from the local DB (populated via future API sync). */
     private val animalsForDisplay = mutableStateListOf<vet.buffalo.scanner.data.AnimalRecord>()
     private lateinit var scanDb: ScanDatabaseHelper
+
+    private val scanToneType = mutableStateOf(2400)
+    private val PREFS_SETTINGS = "scanner_settings"
+    private val KEY_SCAN_TONE = "scan_tone"
     private val serialStatusState = mutableStateOf("Opening serial…")
     private val continuousScanState = mutableStateOf(false)
     private lateinit var rfidSerial: RfidSerial
@@ -216,6 +225,11 @@ class MainActivity : ComponentActivity() {
     private val selectedMedicines = mutableStateOf<List<vet.buffalo.scanner.api.Medicine>>(emptyList())
     /** ID of the active local DB session. Null = no session yet; reset when user closes the session. */
     private val activeSessionId = mutableStateOf<String?>(null)
+    /** Person/farm selected at session start — sent with every scan payload. */
+    private val selectedPersonId = mutableStateOf<Long?>(null)
+    private val selectedBunrId   = mutableStateOf<Long?>(null)
+    private val selectedPersonName = mutableStateOf<String?>(null)
+    private val selectedFarmName   = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -259,6 +273,8 @@ class MainActivity : ComponentActivity() {
         }
 
         loadManualLocationFromPrefs()
+        scanToneType.value = getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+            .getInt(KEY_SCAN_TONE, 2400)
         updateNetworkState()
         startSyncRetryLoop()
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -329,6 +345,8 @@ class MainActivity : ComponentActivity() {
                 var activeFunctions by remember { mutableStateOf(setOf<AppSection>()) }
                 var addingFunctionToSession by remember { mutableStateOf(false) }
                 val homeSelectedFunctions = remember { mutableStateOf(setOf<AppSection>()) }
+                // Functions pending farm selection — set when user taps Start, consumed after farm is picked
+                var pendingFunctions by remember { mutableStateOf(setOf<AppSection>()) }
                 // Sync Weight In / Add Tag / DOB active states so addTag() can check them
                 SideEffect {
                     val inScanScreen = selectedSection == AppSection.VACCINATION
@@ -418,6 +436,7 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 when (selectedSection) {
                                                     AppSection.HOME -> ""
+                                                    AppSection.FARM_SELECTION -> "Assign Farm"
                                                     AppSection.VACCINE_SELECTION -> "Vaccine"
                                                     AppSection.VACCINATION -> ""
                                                     AppSection.WEIGHT_IN -> "Weight In"
@@ -425,38 +444,35 @@ class MainActivity : ComponentActivity() {
                                                     AppSection.MY_PERSONS -> "My Persons"
                                                     AppSection.ADD_TAG -> "Add Tag"
                                                     AppSection.DOB -> "DOB"
+                                                    AppSection.SETTINGS -> "Settings"
                                                 },
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 18.sp,
                                                 color = Primary
                                             )
-                                        }
-                                        Spacer(modifier = Modifier.weight(1f))
-
-                                        if (selectedSection == AppSection.HOME && !addingFunctionToSession && homeSelectedFunctions.value.isNotEmpty()) {
-                                            Button(
-                                                onClick = {
-                                                    activeFunctions = homeSelectedFunctions.value
-                                                    addingFunctionToSession = false
-                                                    if (AppSection.VACCINATION in homeSelectedFunctions.value) {
-                                                        selectedSection = AppSection.VACCINE_SELECTION
-                                                    } else {
-                                                        selectedSection = AppSection.VACCINATION
-                                                    }
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(36.dp)
-                                            ) {
-                                                Text(
-                                                    "Start Session",
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 13.sp
-                                                )
+                                            if (selectedSection == AppSection.HOME && !addingFunctionToSession && homeSelectedFunctions.value.isNotEmpty()) {
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Button(
+                                                    onClick = {
+                                                        pendingFunctions = homeSelectedFunctions.value
+                                                        addingFunctionToSession = false
+                                                        selectedSection = AppSection.FARM_SELECTION
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                                    modifier = Modifier.height(36.dp)
+                                                ) {
+                                                    Text(
+                                                        "Start Session",
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp
+                                                    )
+                                                }
                                             }
                                         }
+                                        Spacer(modifier = Modifier.weight(1f))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -485,6 +501,17 @@ class MainActivity : ComponentActivity() {
                                                 TopBarStatusPill(
                                                     label = "SIG",
                                                     isActive = isNetworkConnected.value
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { selectedSection = AppSection.SETTINGS },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Settings,
+                                                    contentDescription = "Settings",
+                                                    tint = Color(0xFF424242),
+                                                    modifier = Modifier.size(24.dp)
                                                 )
                                             }
                                             IconButton(
@@ -556,13 +583,9 @@ class MainActivity : ComponentActivity() {
                                 AppSection.HOME -> HomeMenuScreen(
                                     onOpenMyPersons = { selectedSection = AppSection.MY_PERSONS },
                                     onStart = { functions ->
-                                        activeFunctions = functions
+                                        pendingFunctions = functions
                                         addingFunctionToSession = false
-                                        if (AppSection.VACCINATION in functions) {
-                                            selectedSection = AppSection.VACCINE_SELECTION
-                                        } else {
-                                            selectedSection = AppSection.VACCINATION
-                                        }
+                                        selectedSection = AppSection.FARM_SELECTION
                                     },
                                     onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
                                     isAddingToSession = addingFunctionToSession,
@@ -579,6 +602,36 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onSelectionChanged = { homeSelectedFunctions.value = it }
+                                )
+                                AppSection.FARM_SELECTION -> FarmSelectionScreen(
+                                    onConfirm = { farmSelection ->
+                                        selectedPersonId.value   = farmSelection.personId
+                                        selectedBunrId.value     = farmSelection.bunrId
+                                        selectedPersonName.value = farmSelection.personName
+                                        selectedFarmName.value   = farmSelection.farmName ?: farmSelection.bunrName
+                                        android.util.Log.d(
+                                            "ScannerBulkScan",
+                                            "Farm assignment: person_id=${farmSelection.personId} bunr_id=${farmSelection.bunrId} (${farmSelection.personName} / ${farmSelection.bunrName})"
+                                        )
+                                        activeFunctions = pendingFunctions
+                                        if (AppSection.VACCINATION in pendingFunctions) {
+                                            selectedSection = AppSection.VACCINE_SELECTION
+                                        } else {
+                                            selectedSection = AppSection.VACCINATION
+                                        }
+                                    },
+                                    onSkip = {
+                                        selectedPersonId.value   = null
+                                        selectedBunrId.value     = null
+                                        selectedPersonName.value = null
+                                        selectedFarmName.value   = null
+                                        activeFunctions = pendingFunctions
+                                        if (AppSection.VACCINATION in pendingFunctions) {
+                                            selectedSection = AppSection.VACCINE_SELECTION
+                                        } else {
+                                            selectedSection = AppSection.VACCINATION
+                                        }
+                                    }
                                 )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
                                     onNext = { medicines ->
@@ -630,7 +683,13 @@ class MainActivity : ComponentActivity() {
                                             "Add Tag"   -> activeFunctions = activeFunctions - AppSection.ADD_TAG
                                             "DOB"       -> activeFunctions = activeFunctions - AppSection.DOB
                                         }
-                                        if (activeFunctions.isEmpty()) selectedSection = AppSection.HOME
+                                        if (activeFunctions.isEmpty()) {
+                                            selectedSection = AppSection.HOME
+                                            selectedPersonId.value   = null
+                                            selectedBunrId.value     = null
+                                            selectedPersonName.value = null
+                                            selectedFarmName.value   = null
+                                        }
                                     },
                                     onAddFunction = {
                                         addingFunctionToSession = true
@@ -694,6 +753,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 AppSection.MY_PERSONS -> MyPersonsScreen()
+                                AppSection.SETTINGS -> SettingsScreen(
+                                    currentTone = scanToneType.value,
+                                    onToneSelected = { setScanTone(it) }
+                                )
                             }
                         }
                     }
@@ -782,8 +845,20 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    var showQrAuthScreen by remember { mutableStateOf(false) }
+
                     if (showLoginScreen) {
-                        if (sessionManager.isLoggedIn()) {
+                        if (showQrAuthScreen) {
+                            QrAuthScreen(
+                                sessionManager = sessionManager,
+                                onLoginSuccess = {
+                                    showQrAuthScreen = false
+                                    showLoginScreen = false
+                                },
+                                onBack = { showQrAuthScreen = false },
+                                onKeepBarsHidden = { reApplySystemBarVisibility() }
+                            )
+                        } else if (sessionManager.isLoggedIn()) {
                             ProfileScreen(
                                 sessionManager = sessionManager,
                                 onDismiss = { showLoginScreen = false },
@@ -792,9 +867,9 @@ class MainActivity : ComponentActivity() {
                         } else {
                             LoginScreen(
                                 sessionManager = sessionManager,
-                                // Only allow dismissing login screen after successful login
                                 onDismiss = { if (sessionManager.isLoggedIn()) showLoginScreen = false },
-                                onKeepBarsHidden = { reApplySystemBarVisibility() }
+                                onKeepBarsHidden = { reApplySystemBarVisibility() },
+                                onQrLogin = { showQrAuthScreen = true }
                             )
                         }
                     }
@@ -1036,15 +1111,30 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
-        if (vibrator == null || !vibrator.hasVibrator()) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(150, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(150)
-            }
-        } catch (_: Exception) { }
+        if (vibrator != null && vibrator.hasVibrator()) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(150, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(150)
+                }
+            } catch (_: Exception) { }
+        }
+        playScanTone()
+    }
+
+    private fun playScanTone() {
+        val freq = scanToneType.value
+        if (freq <= 0) return
+        vet.buffalo.scanner.screens.playSquareWave(freq, durationMs = 300)
+    }
+
+    fun setScanTone(toneType: Int) {
+        scanToneType.value = toneType
+        getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_SCAN_TONE, toneType)
+            .apply()
     }
 
     private fun updateNetworkState() {
@@ -1340,9 +1430,12 @@ class MainActivity : ComponentActivity() {
                     }
 
                 val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
+                val sessionPersonId = selectedPersonId.value
+                val sessionBunrId = selectedBunrId.value
 
                 val tagJsonString: String? =
-                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null) {
+                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
+                        || sessionPersonId != null || sessionBunrId != null) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
@@ -1352,23 +1445,27 @@ class MainActivity : ComponentActivity() {
                                     sex             = tag.sex,
                                     dateOfBirth     = tag.dob,
                                     measurements    = measurements,
-                                    vaccines        = vaccines
+                                    vaccines        = vaccines,
+                                    personId        = sessionPersonId,
+                                    bunrId          = sessionBunrId
                                 )
                             )
                     } else null
 
                 val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
-                    userId          = userId,
-                    tagNumber       = tag.tagId.replace(" ", ""),
+                    userId                   = userId,
+                    tagNumber                = tag.tagId.replace(" ", ""),
+                    scannedAt                = scannedAtStr,
+                    synced                   = false,
                     // Server requires float (not null) — fall back to 0.0 when GPS has no fix
-                    latitude        = tag.latitude ?: 0.0,
-                    longitude       = tag.longitude ?: 0.0,
-                    synced          = false,
-                    scannedAt       = scannedAtStr,
-                    fingerprint     = fingerprint,
-                    fingerprintHash = fingerprintHash,
-                    packageUuidB64  = packageUuidB64,
-                    json            = tagJsonString
+                    latitude                 = tag.latitude ?: 0.0,
+                    longitude                = tag.longitude ?: 0.0,
+                    fingerprint              = fingerprint,
+                    fingerprintHash          = fingerprintHash,
+                    medicinePackageUuidB64   = packageUuidB64,
+                    json                     = tagJsonString,
+                    personId                 = sessionPersonId,
+                    bunrId                   = sessionBunrId
                 )
 
                 // Build payload before DB write — this way it is ALWAYS stored alongside the scan
@@ -1411,6 +1508,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // ── 2. Upload to API ──────────────────────────────────────────────────
+                Log.d(
+                    TAG_LOCATION,
+                    "bulkScan tag=${bulkTag.tagNumber} person_id=${bulkTag.personId} bunr_id=${bulkTag.bunrId} jsonChars=${bulkTag.json?.length ?: 0}"
+                )
                 val resp = vet.buffalo.scanner.api.authApi.bulkScan(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
                 )

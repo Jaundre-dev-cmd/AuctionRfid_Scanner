@@ -175,6 +175,12 @@ class SessionManager(context: Context) {
         data class Error(val message: String) : LoginResult()
     }
 
+    fun loginWithQrToken(bearerToken: String, email: String?, name: String?, userId: Long?) {
+        saveToken(normalizeBearerToken(bearerToken))
+        saveEmail(email ?: "")
+        saveProfile(UserProfile(id = userId, email = email, name = name))
+    }
+
     /**
      * Login via Firebase REST API (no Google Play Services required).
      * Calls Firebase Identity Toolkit directly over HTTPS to get a Firebase ID token,

@@ -106,6 +106,8 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    // QR code generation (ZXing core — pure Java, no camera/barcode scanner UI)
+    implementation("com.google.zxing:core:3.5.3")
     // Firebase Auth + Google Sign-In (no domain required for Android)
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-auth-ktx")

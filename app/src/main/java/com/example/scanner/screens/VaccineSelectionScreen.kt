@@ -46,14 +46,13 @@ fun VaccineSelectionScreen(
                 val response = authApi.getMedicinesList()
                 if (response.isSuccessful) {
                     val apiMedicines = response.body()?.data ?: emptyList()
-                    medicines = apiMedicines
-                    // Cache the fresh medicines
+                    medicines = apiMedicines.sortedBy { it.name.lowercase() }
                     scanDb.cacheMedicines(apiMedicines)
                     errorMessage = null
                 } else {
                     // API failed, fall back to cache
                     val cached = scanDb.getCachedMedicines()
-                    medicines = cached
+                    medicines = cached.sortedBy { it.name.lowercase() }
                     errorMessage = if (cached.isEmpty()) {
                         "Failed to load medicines (${response.code()})"
                     } else {
@@ -63,7 +62,7 @@ fun VaccineSelectionScreen(
             } catch (e: Exception) {
                 // No internet, use cache
                 val cached = scanDb.getCachedMedicines()
-                medicines = cached
+                medicines = cached.sortedBy { it.name.lowercase() }
                 errorMessage = if (cached.isEmpty()) {
                     "No connection — offline mode with no cached medicines"
                 } else {
@@ -135,7 +134,7 @@ fun VaccineSelectionScreen(
                                         val response = authApi.getMedicinesList()
                                         if (response.isSuccessful) {
                                             val apiMedicines = response.body()?.data ?: emptyList()
-                                            medicines = apiMedicines
+                                            medicines = apiMedicines.sortedBy { it.name.lowercase() }
                                             scanDb.cacheMedicines(apiMedicines)
                                             errorMessage = null
                                         } else {

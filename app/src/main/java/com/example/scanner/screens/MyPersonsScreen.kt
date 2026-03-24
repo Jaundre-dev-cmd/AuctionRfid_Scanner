@@ -1,12 +1,16 @@
 package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Agriculture
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -21,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
@@ -34,12 +39,29 @@ data class PersonItem(
     val role: String?
 )
 
+data class FarmItem(
+    val id: Long,
+    val name: String,
+    val owner: String?,
+    val province: String?,
+    val farmName: String?,
+    val farmNumber: String?
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyPersonsScreen() {
     var persons by remember { mutableStateOf<List<PersonItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+
+    var selectedPerson by remember { mutableStateOf<PersonItem?>(null) }
+    var farms by remember { mutableStateOf<List<FarmItem>>(emptyList()) }
+    var farmsLoading by remember { mutableStateOf(false) }
+    var farmsError by remember { mutableStateOf<String?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         loading = true
@@ -49,9 +71,7 @@ fun MyPersonsScreen() {
                 vet.buffalo.scanner.api.authApi.getUserPersons()
             }
             if (resp.isSuccessful) {
-                val body = resp.body()
-                val parsed = parsePersons(body)
-                persons = parsed
+                persons = parsePersons(resp.body())
             } else {
                 errorMsg = "Failed to load (${resp.code()})"
             }
@@ -59,6 +79,28 @@ fun MyPersonsScreen() {
             errorMsg = e.message ?: "Network error"
         }
         loading = false
+    }
+
+    fun loadFarms(person: PersonItem) {
+        selectedPerson = person
+        farms = emptyList()
+        farmsError = null
+        farmsLoading = true
+        scope.launch {
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
+                }
+                if (resp.isSuccessful) {
+                    farms = parseFarms(resp.body())
+                } else {
+                    farmsError = "Failed to load farms (${resp.code()})"
+                }
+            } catch (e: Exception) {
+                farmsError = e.message ?: "Network error"
+            }
+            farmsLoading = false
+        }
     }
 
     val filtered = if (searchQuery.isBlank()) persons else persons.filter {
@@ -129,9 +171,92 @@ fun MyPersonsScreen() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     itemsIndexed(filtered) { _, person ->
-                        PersonCard(person)
+                        PersonCard(person, onClick = { loadFarms(person) })
                     }
                     item { Spacer(modifier = Modifier.height(16.dp)) }
+                }
+            }
+        }
+    }
+
+    if (selectedPerson != null) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedPerson = null },
+            sheetState = sheetState,
+            containerColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            selectedPerson!!.name,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            "Farms",
+                            fontSize = 13.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    IconButton(onClick = { selectedPerson = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = Color(0xFFEEEEEE))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                when {
+                    farmsLoading -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CircularProgressIndicator(color = Primary, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                                Text("Loading farms...", color = TextSecondary, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    farmsError != null -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(100.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(farmsError!!, color = Color(0xFFD32F2F), fontSize = 14.sp)
+                        }
+                    }
+                    farms.isEmpty() -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(100.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("No farms found for this person", color = TextSecondary, fontSize = 14.sp)
+                        }
+                    }
+                    else -> {
+                        Text(
+                            "${farms.size} farm${if (farms.size != 1) "s" else ""}",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        farms.forEach { farm ->
+                            FarmCard(farm)
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
                 }
             }
         }
@@ -139,9 +264,78 @@ fun MyPersonsScreen() {
 }
 
 @Composable
-private fun PersonCard(person: PersonItem) {
+private fun FarmCard(farm: FarmItem) {
     Card(
         modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFF8F8F8)),
+        shape = RoundedCornerShape(10.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE8E8E8))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Primary.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Agriculture,
+                    contentDescription = null,
+                    tint = Primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    farm.name,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!farm.farmName.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val farmLabel = if (!farm.farmNumber.isNullOrBlank()) "${farm.farmName} (${farm.farmNumber})" else farm.farmName
+                    Text(farmLabel, fontSize = 12.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                }
+                if (!farm.owner.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(farm.owner, fontSize = 12.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!farm.province.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(farm.province, fontSize = 11.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Text(
+                "ID ${farm.id}",
+                fontSize = 11.sp,
+                color = Primary,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Primary.copy(alpha = 0.08f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PersonCard(person: PersonItem, onClick: () -> Unit = {}) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -220,11 +414,18 @@ private fun PersonCard(person: PersonItem) {
                     )
                 }
             }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = "View farms",
+                tint = Color(0xFFBDBDBD),
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
 
-private fun parsePersons(body: JsonObject?): List<PersonItem> {
+internal fun parsePersons(body: JsonObject?): List<PersonItem> {
     if (body == null) return emptyList()
     val results = mutableListOf<PersonItem>()
 
@@ -243,7 +444,7 @@ private fun parsePersons(body: JsonObject?): List<PersonItem> {
         if (!element.isJsonObject) continue
         val obj = element.asJsonObject
         val id = obj.tryLong("id") ?: continue
-        val name = obj.tryString("name", "full_name", "first_name") ?: "Unknown"
+        val name = obj.tryString("full_name", "name", "first_name") ?: "Unknown"
         val email = obj.tryString("email")
         val phone = obj.tryString("phone", "phone_number", "mobile")
         val role = obj.tryString("role", "position", "type")
@@ -261,6 +462,42 @@ private fun JsonObject.tryString(vararg keys: String): String? {
         } catch (_: Exception) { }
     }
     return null
+}
+
+internal fun parseFarms(body: JsonObject?): List<FarmItem> {
+    if (body == null) return emptyList()
+    val results = mutableListOf<FarmItem>()
+    val dataArray = when {
+        body.has("data") && body.get("data").isJsonArray -> body.getAsJsonArray("data")
+        body.isJsonArray -> body.asJsonArray
+        else -> return emptyList()
+    }
+    for (element in dataArray) {
+        if (!element.isJsonObject) continue
+        val wrapper = element.asJsonObject
+        // The API wraps each entry in a "bunr" object
+        val bunr = if (wrapper.has("bunr") && wrapper.get("bunr").isJsonObject)
+            wrapper.getAsJsonObject("bunr")
+        else
+            wrapper
+        val id = bunr.tryLong("id") ?: continue
+        val name = bunr.tryString("name") ?: "Unnamed"
+        val owner = bunr.tryString("owner")
+        val province = bunr.tryString("province")
+        // Pull first farm's name/number from the nested farms array
+        var farmName: String? = null
+        var farmNumber: String? = null
+        if (bunr.has("farms") && bunr.get("farms").isJsonArray) {
+            val farmsArr = bunr.getAsJsonArray("farms")
+            if (farmsArr.size() > 0 && farmsArr[0].isJsonObject) {
+                val f = farmsArr[0].asJsonObject
+                farmName = f.tryString("farmname")
+                farmNumber = f.tryString("farmnr")
+            }
+        }
+        results.add(FarmItem(id = id, name = name, owner = owner, province = province, farmName = farmName, farmNumber = farmNumber))
+    }
+    return results
 }
 
 private fun JsonObject.tryLong(vararg keys: String): Long? {
