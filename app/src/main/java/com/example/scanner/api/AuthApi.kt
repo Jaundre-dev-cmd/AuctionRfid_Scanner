@@ -203,7 +203,18 @@ interface AuthApi {
     /** GET https://api.buffalo.vet/api/scanner-version/get-last-version */
     @GET("scanner-version/get-last-version")
     suspend fun getLastScannerVersion(): Response<ScannerVersionResponse>
+
+    @POST("scanner-devices/register")
+    suspend fun registerDevice(@Body body: RegisterDeviceRequest): Response<JsonObject>
+
+    @GET("persons/get-user-persons")
+    suspend fun getUserPersons(): Response<JsonObject>
 }
+
+data class RegisterDeviceRequest(
+    @SerializedName("fingerprint") val fingerprint: String,
+    @SerializedName("tag")         val tag: String
+)
 
 /** Try to get string from JSON object with any of the given keys (e.g. "name", "userName"). */
 private fun JsonObject.stringOrNull(vararg keys: String): String? {

@@ -1,19 +1,29 @@
 package vet.buffalo.scanner.screens
 
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -21,6 +31,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import vet.buffalo.scanner.ScannedTag
 import vet.buffalo.scanner.SyncStatus
 import vet.buffalo.scanner.data.AnimalRecord
@@ -29,6 +42,8 @@ import vet.buffalo.scanner.data.ScanTableRow
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
+import java.io.File
+import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,12 +56,14 @@ private val DIVIDER_CLR = Color(0xFFDDDDDD)
 
 // ── Scanned Animals column widths ─────────────────────────────────────────────
 private val COL_NUM     = 36.dp
-private val COL_SYNC_WT = 120.dp
-private val COL_TAG     = 60.dp
+private val COL_SYNC    = 72.dp
+private val COL_WEIGHT  = 70.dp
+private val COL_TAG     = 65.dp
 private val COL_RFID    = 150.dp
 private val COL_VACCINE = 100.dp
 private val COL_SEX     = 60.dp
-private val COL_DOB     = 90.dp
+private val COL_AGE     = 72.dp
+private val COL_PREG    = 72.dp
 private val COL_LAT     = 108.dp
 private val COL_LNG     = 108.dp
 private val COL_DATE    = 110.dp
@@ -75,6 +92,10 @@ fun MyScansScreen(
     onExtractAllFiles: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableStateOf(0) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportResult by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFEEEEEE))) {
 
@@ -85,6 +106,7 @@ fun MyScansScreen(
                     label = "Scanned Animals",
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
+                    onLongClick = { showExportDialog = true },
                     modifier = Modifier.weight(1f)
                 )
                 TabButton(
@@ -103,15 +125,97 @@ fun MyScansScreen(
             AnimalsTab(animals)
         }
     }
+
+    // ── Export confirmation dialog ────────────────────────────────────────────
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            icon = {
+                Icon(
+                    Icons.Default.Download,
+                    contentDescription = null,
+                    tint = Primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = { Text("Download as CSV", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This will save all ${allScans.size} scanned animal record${if (allScans.size != 1) "s" else ""} as a CSV file to your Downloads folder.",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportDialog = false
+                        scope.launch {
+                            val path = withContext(Dispatchers.IO) {
+                                exportScannedAnimalsCsv(context, allScans)
+                            }
+                            exportResult = path ?: "Export failed"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Download", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    // ── Result snackbar ───────────────────────────────────────────────────────
+    exportResult?.let { msg ->
+        LaunchedEffect(msg) {
+            kotlinx.coroutines.delay(4000)
+            exportResult = null
+        }
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = if (msg.startsWith("Export failed")) Color(0xFFC62828) else Color(0xFF1B5E20),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (msg.startsWith("Export failed")) "Export failed" else "✓ Saved to Downloads: $msg",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
 }
 
 // ── Tab button ────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabButton(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -119,20 +223,21 @@ private fun TabButton(
             .then(
                 if (selected) Modifier.background(Color.White)
                 else Modifier.background(Color(0xFFF0F0F0))
-            ),
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        TextButton(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-        ) {
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) Primary else TextSecondary
-            )
-        }
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) Primary else TextSecondary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -172,12 +277,14 @@ private fun ScannedHeader(hScroll: ScrollState) {
             .fillMaxWidth()
     ) {
         HCell("#",         COL_NUM)
-        HCell("Sync/Wt",   COL_SYNC_WT)
+        HCell("Sync",      COL_SYNC)
+        HCell("Weight",    COL_WEIGHT)
         HCell("Tag #",     COL_TAG)
         HCell("RFID",      COL_RFID)
         HCell("Vaccine",   COL_VACCINE)
         HCell("Sex",       COL_SEX)
-        HCell("DOB",       COL_DOB)
+        HCell("Age",       COL_AGE)
+        HCell("Pregnant",  COL_PREG)
         HCell("Latitude",  COL_LAT)
         HCell("Longit.",   COL_LNG)
         HCell("Date/Time", COL_DATE)
@@ -194,7 +301,17 @@ private fun ScannedRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll:
         verticalAlignment = Alignment.CenterVertically
     ) {
         DCell(rowNum.toString(), COL_NUM, muted = true, center = true)
-        SyncAndWeightCell(tag.syncStatus, tag.weight, COL_SYNC_WT)
+
+        // Sync — own column
+        SyncStatusCell(tag.syncStatus, COL_SYNC)
+
+        // Weight — own column
+        DCell(
+            tag.weight?.let { "${"%.1f".format(it)} kg" } ?: "—", COL_WEIGHT,
+            color = if (tag.weight != null) TextPrimary else TextSecondary,
+            size = 11.sp
+        )
+
         DCell(
             tag.visualTagNumber ?: "—", COL_TAG,
             bold  = !tag.visualTagNumber.isNullOrBlank(),
@@ -209,14 +326,21 @@ private fun ScannedRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll:
             when (tag.sex) { "M" -> "Male"; "F" -> "Female"; else -> "—" }, COL_SEX,
             color = when (tag.sex) { "M" -> Color(0xFF1565C0); "F" -> Color(0xFFC2185B); else -> TextSecondary }
         )
+        // Age Category — shows Young/Adult/Old stored in dob field
         DCell(
-            tag.dob?.let { iso ->
-                runCatching {
-                    val parts = iso.split("-")
-                    "${parts[0].takeLast(2)}/${parts[1]}/${parts[2]}"
-                }.getOrDefault(iso)
-            } ?: "—", COL_DOB,
-            color = if (tag.dob != null) Color(0xFF6A1B9A) else TextSecondary
+            tag.dob ?: "—", COL_AGE,
+            color = if (tag.dob != null) Color(0xFF6A1B9A) else TextSecondary,
+            size = 11.sp
+        )
+        // Pregnant
+        DCell(
+            when (tag.isPregnant) { true -> "Yes"; false -> "No"; else -> "—" }, COL_PREG,
+            color = when (tag.isPregnant) {
+                true  -> Color(0xFFC2185B)
+                false -> Color(0xFF388E3C)
+                else  -> TextSecondary
+            },
+            size = 11.sp
         )
         DCell(tag.latitude?.let  { "%.6f".format(it) } ?: "—", COL_LAT, mono = true, size = 11.sp)
         DCell(tag.longitude?.let { "%.6f".format(it) } ?: "—", COL_LNG, mono = true, size = 11.sp)
@@ -369,7 +493,7 @@ private fun DCell(
 }
 
 @Composable
-private fun SyncAndWeightCell(status: SyncStatus, weight: Double?, colWidth: Dp) {
+private fun SyncStatusCell(status: SyncStatus, colWidth: Dp) {
     val (dotColor, label) = when (status) {
         SyncStatus.SYNCED  -> Color(0xFF2E7D32) to "Synced"
         SyncStatus.PENDING -> Color(0xFF9E9E9E) to "Pending"
@@ -382,30 +506,16 @@ private fun SyncAndWeightCell(status: SyncStatus, weight: Double?, colWidth: Dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(modifier = Modifier.size(8.dp).background(dotColor, CircleShape))
-                Text(
-                    text       = label,
-                    fontSize   = 9.sp,
-                    color      = dotColor,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines   = 1,
-                    overflow   = TextOverflow.Clip
-                )
-            }
+            Box(modifier = Modifier.size(8.dp).background(dotColor, CircleShape))
             Text(
-                text       = weight?.let { "%.1f kg".format(it) } ?: "—",
-                fontSize   = 11.sp,
-                color      = if (weight != null) Color(0xFFE65100) else TextSecondary,
-                fontWeight = if (weight != null) FontWeight.SemiBold else FontWeight.Normal,
+                text       = label,
+                fontSize   = 9.sp,
+                color      = dotColor,
+                fontWeight = FontWeight.SemiBold,
                 maxLines   = 1,
-                overflow   = TextOverflow.Ellipsis
+                overflow   = TextOverflow.Clip
             )
         }
     }
@@ -433,3 +543,73 @@ private fun EmptyState(message: String) {
 
 private fun formatDateTime(ts: Long): String =
     SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(ts))
+
+// ── CSV export ────────────────────────────────────────────────────────────────
+
+/**
+ * Exports all scanned animals to a CSV file in the device's Downloads folder.
+ * Returns the filename on success, null on failure.
+ * Must be called from a background thread (IO dispatcher).
+ */
+fun exportScannedAnimalsCsv(context: Context, allScans: List<ScanTableRow>): String? {
+    return try {
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val fileName = "scanned_animals_$timestamp.csv"
+
+        val csvContent = buildString {
+            // Header row
+            appendLine("Row,Sync Status,Visual Tag #,RFID Tag,Vaccine,Sex,Age/DOB,Pregnant,Latitude,Longitude,Date Scanned,Session Date")
+            // Data rows
+            allScans.forEachIndexed { idx, row ->
+                val tag = row.scan
+                val syncStatus = tag.syncStatus.name
+                val visualTag = csvEscape(tag.visualTagNumber ?: "")
+                val rfidTag = csvEscape(tag.tagId)
+                val vaccine = csvEscape(row.vaccineName ?: "")
+                val sex = when (tag.sex) { "M" -> "Male"; "F" -> "Female"; else -> "" }
+                val dob = csvEscape(tag.dob ?: "")
+                val pregnant = when (tag.isPregnant) { true -> "Yes"; false -> "No"; else -> "" }
+                val lat = tag.latitude?.let { "%.6f".format(it) } ?: ""
+                val lng = tag.longitude?.let { "%.6f".format(it) } ?: ""
+                val dateScan = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(tag.timestamp))
+                val dateSess = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(row.sessionDate))
+                appendLine("${idx + 1},$syncStatus,$visualTag,$rfidTag,$vaccine,$sex,$dob,$pregnant,$lat,$lng,$dateScan,$dateSess")
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Android 10+ — use MediaStore (no WRITE_EXTERNAL_STORAGE needed)
+            val resolver = context.contentResolver
+            val contentValues = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, "text/csv")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                ?: return null
+            resolver.openOutputStream(uri)?.use { it.write(csvContent.toByteArray()) }
+            contentValues.clear()
+            contentValues.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, contentValues, null, null)
+            fileName
+        } else {
+            // Android 9 and below — write directly to Downloads folder
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            downloadsDir.mkdirs()
+            val file = File(downloadsDir, fileName)
+            FileWriter(file).use { it.write(csvContent) }
+            fileName
+        }
+    } catch (e: Exception) {
+        android.util.Log.e("CsvExport", "Failed to export CSV", e)
+        null
+    }
+}
+
+private fun csvEscape(value: String): String {
+    return if (value.contains(',') || value.contains('"') || value.contains('\n')) {
+        '"' + value.replace("\"", "\"\"") + '"'
+    } else {
+        value
+    }
+}

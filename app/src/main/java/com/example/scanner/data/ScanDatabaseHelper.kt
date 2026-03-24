@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 13
+private const val DB_VERSION = 16
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -102,6 +102,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 vaccine_name TEXT,
                 sex TEXT,
                 dob TEXT,
+                is_pregnant INTEGER,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -272,6 +273,32 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
         }
+        if (oldVersion < 14) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN is_pregnant INTEGER")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        // v15: is_pregnant was already added in v14; this step is a safe no-op
+        // in case any device had v15 from an earlier build without v14 migration.
+        if (oldVersion < 15) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN is_pregnant INTEGER")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        // v16: reserved; no schema change needed
+    }
+
+    /**
+     * Called if the database version on disk is HIGHER than the compiled DB_VERSION.
+     * This can happen if the user installs an older APK on top of a newer one.
+     * We silently accept the situation — the extra columns/data are harmless.
+     */
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        android.util.Log.w("ScanDB", "onDowngrade from $oldVersion → $newVersion — ignoring")
     }
 
     /**
@@ -319,6 +346,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
                 if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
+                if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
                 if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
             },
             SQLiteDatabase.CONFLICT_REPLACE
@@ -394,6 +422,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.visualTagNumber != null) put("visual_tag_number", scan.visualTagNumber) else putNull("visual_tag_number")
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
                 if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
+                if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
                 put("sync_status", scan.syncStatus.name)
             },
             "id = ?",
@@ -475,7 +504,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob, is_pregnant
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
@@ -492,6 +521,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val syncIdx    = cursor.getColumnIndex("sync_status")
             val sexIdx     = cursor.getColumnIndex("sex")
             val dobIdx     = cursor.getColumnIndex("dob")
+            val pregIdx    = cursor.getColumnIndex("is_pregnant")
             while (cursor.moveToNext()) {
                 val lat    = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
                 val lng    = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
@@ -502,6 +532,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                                  .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
                 val sex    = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx)
                 val dob    = if (dobIdx < 0 || cursor.isNull(dobIdx)) null else cursor.getString(dobIdx)
+                val preg   = if (pregIdx < 0 || cursor.isNull(pregIdx)) null else cursor.getInt(pregIdx) == 1
                 result.add(
                     ScannedTag(
                         id = cursor.getString(idIdx),
@@ -513,7 +544,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         visualTagNumber = visual,
                         syncStatus = status,
                         sex = sex,
-                        dob = dob
+                        dob = dob,
+                        isPregnant = preg
                     )
                 )
             }
@@ -581,6 +613,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             SELECT
                 c.id, c.tag_id, c.timestamp, c.latitude, c.longitude,
                 c.weight, c.visual_tag_number, c.sync_status,
+                c.sex, c.dob, c.is_pregnant,
                 c.vaccine_name AS scan_vaccine,
                 s.created_at  AS sess_created,
                 s.vaccine_name AS sess_vaccine
@@ -598,6 +631,9 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val weightIdx      = cursor.getColumnIndex("weight")
             val visualIdx      = cursor.getColumnIndex("visual_tag_number")
             val syncIdx        = cursor.getColumnIndex("sync_status")
+            val sexIdx         = cursor.getColumnIndex("sex")
+            val dobIdx         = cursor.getColumnIndex("dob")
+            val pregIdx        = cursor.getColumnIndex("is_pregnant")
             val sessDateIdx    = cursor.getColumnIndexOrThrow("sess_created")
             val scanVaccIdx    = cursor.getColumnIndex("scan_vaccine")
             val sessVaccIdx    = cursor.getColumnIndex("sess_vaccine")
@@ -606,7 +642,9 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 val lng    = if (cursor.isNull(lngIdx))                              null else cursor.getDouble(lngIdx)
                 val wt     = if (weightIdx < 0   || cursor.isNull(weightIdx))        null else cursor.getDouble(weightIdx)
                 val visual = if (visualIdx < 0   || cursor.isNull(visualIdx))        null else cursor.getString(visualIdx)
-                // Per-scan vaccine_name takes priority — falls back to session-level for older rows
+                val sex    = if (sexIdx < 0      || cursor.isNull(sexIdx))           null else cursor.getString(sexIdx)
+                val dob    = if (dobIdx < 0      || cursor.isNull(dobIdx))           null else cursor.getString(dobIdx)
+                val preg   = if (pregIdx < 0     || cursor.isNull(pregIdx))          null else cursor.getInt(pregIdx) == 1
                 val vacc   = when {
                     scanVaccIdx >= 0 && !cursor.isNull(scanVaccIdx) -> cursor.getString(scanVaccIdx)
                     sessVaccIdx >= 0 && !cursor.isNull(sessVaccIdx) -> cursor.getString(sessVaccIdx)
@@ -618,14 +656,17 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 result.add(
                     ScanTableRow(
                         scan = ScannedTag(
-                            id = cursor.getString(idIdx),
-                            tagId = cursor.getString(tagIdx),
-                            timestamp = cursor.getLong(tsIdx),
-                            latitude = lat,
-                            longitude = lng,
-                            weight = wt,
+                            id              = cursor.getString(idIdx),
+                            tagId           = cursor.getString(tagIdx),
+                            timestamp       = cursor.getLong(tsIdx),
+                            latitude        = lat,
+                            longitude       = lng,
+                            weight          = wt,
                             visualTagNumber = visual,
-                            syncStatus = status
+                            syncStatus      = status,
+                            sex             = sex,
+                            dob             = dob,
+                            isPregnant      = preg
                         ),
                         sessionDate = cursor.getLong(sessDateIdx),
                         vaccineName = vacc

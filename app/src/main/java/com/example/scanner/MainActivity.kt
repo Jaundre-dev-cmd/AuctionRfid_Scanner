@@ -86,6 +86,7 @@ import vet.buffalo.scanner.data.ScanSession
 import vet.buffalo.scanner.screens.LoginScreen
 import vet.buffalo.scanner.screens.ProfileScreen
 import vet.buffalo.scanner.screens.MyScansScreen
+import vet.buffalo.scanner.screens.MyPersonsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.AddTagDialog
@@ -99,7 +100,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, ADD_TAG, DOB }
+private enum class AppSection { HOME, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -128,7 +129,11 @@ data class ScannedTag(
     /** Animal sex — "M" for Male, "F" for Female, null if not recorded. */
     val sex: String? = null,
     /** Date of birth in ISO format "yyyy-MM-dd", null if not recorded. */
-    val dob: String? = null
+    val dob: String? = null,
+    /** Pregnancy status — true = pregnant, false = not pregnant, null = not recorded. */
+    val isPregnant: Boolean? = null,
+    /** Ear tag location setting at time of scan. */
+    val earTagLocation: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -323,6 +328,7 @@ class MainActivity : ComponentActivity() {
                 // selectedVaccine / selectedMedicineId are class-level mutableStateOf — read below with .value
                 var activeFunctions by remember { mutableStateOf(setOf<AppSection>()) }
                 var addingFunctionToSession by remember { mutableStateOf(false) }
+                val homeSelectedFunctions = remember { mutableStateOf(setOf<AppSection>()) }
                 // Sync Weight In / Add Tag / DOB active states so addTag() can check them
                 SideEffect {
                     val inScanScreen = selectedSection == AppSection.VACCINATION
@@ -411,11 +417,12 @@ class MainActivity : ComponentActivity() {
                                             }
                                             Text(
                                                 when (selectedSection) {
-                                                    AppSection.HOME -> if (activeFunctions.isEmpty()) "" else "${activeFunctions.size} selected"
+                                                    AppSection.HOME -> ""
                                                     AppSection.VACCINE_SELECTION -> "Vaccine"
                                                     AppSection.VACCINATION -> ""
                                                     AppSection.WEIGHT_IN -> "Weight In"
                                                     AppSection.MY_SCANS -> "My Scans"
+                                                    AppSection.MY_PERSONS -> "My Persons"
                                                     AppSection.ADD_TAG -> "Add Tag"
                                                     AppSection.DOB -> "DOB"
                                                 },
@@ -425,6 +432,31 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                         Spacer(modifier = Modifier.weight(1f))
+
+                                        if (selectedSection == AppSection.HOME && !addingFunctionToSession && homeSelectedFunctions.value.isNotEmpty()) {
+                                            Button(
+                                                onClick = {
+                                                    activeFunctions = homeSelectedFunctions.value
+                                                    addingFunctionToSession = false
+                                                    if (AppSection.VACCINATION in homeSelectedFunctions.value) {
+                                                        selectedSection = AppSection.VACCINE_SELECTION
+                                                    } else {
+                                                        selectedSection = AppSection.VACCINATION
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                                modifier = Modifier.height(36.dp)
+                                            ) {
+                                                Text(
+                                                    "Start Session",
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -522,6 +554,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             when (selectedSection) {
                                 AppSection.HOME -> HomeMenuScreen(
+                                    onOpenMyPersons = { selectedSection = AppSection.MY_PERSONS },
                                     onStart = { functions ->
                                         activeFunctions = functions
                                         addingFunctionToSession = false
@@ -544,7 +577,8 @@ class MainActivity : ComponentActivity() {
                                             addingFunctionToSession = false
                                             selectedSection = AppSection.VACCINATION
                                         }
-                                    }
+                                    },
+                                    onSelectionChanged = { homeSelectedFunctions.value = it }
                                 )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
                                     onNext = { medicines ->
@@ -659,6 +693,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 )
+                                AppSection.MY_PERSONS -> MyPersonsScreen()
                             }
                         }
                     }
@@ -670,13 +705,14 @@ class MainActivity : ComponentActivity() {
                             prefillWeight = tagToEdit.weight,
                             prefillSex = tagToEdit.sex,
                             prefillDob = tagToEdit.dob,
-                            onSave = { visualTagNumber, weight, sex, dob ->
+                            prefillPregnant = tagToEdit.isPregnant,
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 val idx = scannedTags.indexOfFirst { it.id == tagToEdit.id }
                                 val updatedTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
                                     scannedTags[idx] = t
                                     t
-                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
+                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
                                 if (::scanDb.isInitialized) {
                                     scanDb.updateScan(updatedTag)
                                     refreshSavedSessions()
@@ -693,15 +729,20 @@ class MainActivity : ComponentActivity() {
 
                     if (pendingAddTag != null) {
                         AddTagDialog(
+                            prefillVisualNumber = pendingAddTag.visualTagNumber ?: "",
+                            prefillWeight       = pendingAddTag.weight,
+                            prefillSex          = pendingAddTag.sex,
+                            prefillDob          = pendingAddTag.dob,
+                            prefillPregnant     = pendingAddTag.isPregnant,
                             activeWeight = AppSection.WEIGHT_IN in activeFunctions,
                             activeDob    = AppSection.DOB in activeFunctions,
-                            onSave = { visualTagNumber, weight, sex, dob ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
                                     scannedTags[idx] = t
                                     t
-                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob)
+                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
                                 syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
                             },
@@ -719,7 +760,7 @@ class MainActivity : ComponentActivity() {
                         AddTagDialog(
                             activeWeight = AppSection.WEIGHT_IN in activeFunctions,
                             activeDob    = AppSection.DOB in activeFunctions,
-                            onSave = { visualTagNumber, weight, sex, dob ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()
                                 val newTag = ScannedTag(
@@ -730,7 +771,8 @@ class MainActivity : ComponentActivity() {
                                     weight = weight,
                                     visualTagNumber = visualTagNumber,
                                     sex = sex,
-                                    dob = dob
+                                    dob = dob,
+                                    isPregnant = isPregnant
                                 )
                                 scannedTags.add(0, newTag)
                                 syncTagImmediately(newTag)
@@ -1475,34 +1517,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addTag(tagId: String) {
-        // Hard gate: tags must NEVER be registered unless the user is on the scan screen.
-        // This prevents scans triggered by the hardware button on the vaccine-selection page,
-        // home screen, or any other screen from accidentally creating records.
         if (currentSection.value != AppSection.VACCINATION) return
 
-        // Strip ALL whitespace — the RFID reader sometimes emits tag IDs with internal spaces
-        // (e.g. "900 2470031725623"). The server rejects anything that isn't a contiguous string.
-        val t = tagId.filter { !it.isWhitespace() }
+        val digitsOnly = tagId.filter { it.isDigit() }
+        var t: String = when (digitsOnly.length) {
+            15 -> digitsOnly
+            16 -> {
+                val fixed = if (digitsOnly.startsWith("0")) digitsOnly.drop(1) else digitsOnly.dropLast(1)
+                Log.d("Scanner", "addTag: normalised 16→15 '$digitsOnly' → '$fixed'")
+                fixed
+            }
+            else -> tagId.filter { it.isLetterOrDigit() || it == '-' }
+        }
         if (t.isBlank()) return
-
-        // ISO 11784 FDX-B livestock tags are always 15 decimal digits.
-        // A different digit count means a garbled/partial read — drop it silently so the
-        // user is never asked to enter details for a tag the server will reject anyway.
-        if (!t.all { it.isDigit() } || t.length != 15) {
-            Log.w("Scanner", "addTag: dropped malformed tag '$t' (len=${t.length})")
+        if (t.length < 6) {
+            Log.w("Scanner", "addTag: dropped noise tag '$t' (len=${t.length})")
             return
         }
 
-        // Block new scans while the tag details dialog is waiting for user input.
-        // The user must press Save or Cancel before the next tag can be registered.
         if (pendingAddTagId.value != null) {
             Toast.makeText(this, "Finish the current entry first", Toast.LENGTH_SHORT).show()
             return
         }
 
-        // ── 1. Same-session dedup (in-memory list) ──────────────────────────
-        if (scannedTags.any { tag -> tag.tagId == t }) {
-            Toast.makeText(this, "Tag already scanned", Toast.LENGTH_SHORT).show()
+        // Re-scan: if tag already in this session, move it to the top for review
+        val existingIdx = scannedTags.indexOfFirst { it.tagId == t }
+        if (existingIdx >= 0) {
+            val existing = scannedTags.removeAt(existingIdx)
+            scannedTags.add(0, existing)
+            vibrateOnScan()
+            if ((addTagModeActive.value || weightInActive.value) && pendingAddTagId.value == null) {
+                pendingAddTagId.value = existing.id
+            }
+            Toast.makeText(this, "Re-scanned — tap to update", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1674,14 +1721,17 @@ class MainActivity : ComponentActivity() {
 private fun HomeMenuScreen(
     onStart: (functions: Set<AppSection>) -> Unit,
     onOpenMyScans: () -> Unit,
+    onOpenMyPersons: () -> Unit = {},
     isAddingToSession: Boolean = false,
     currentActiveFunctions: Set<AppSection> = emptySet(),
-    onAddToExistingSession: (Set<AppSection>) -> Unit = {}
+    onAddToExistingSession: (Set<AppSection>) -> Unit = {},
+    onSelectionChanged: (Set<AppSection>) -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
     var selected by remember { mutableStateOf(setOf<AppSection>()) }
 
-    LaunchedEffect(isAddingToSession) { selected = setOf() }
+    LaunchedEffect(isAddingToSession) { selected = setOf(); onSelectionChanged(setOf()) }
+    LaunchedEffect(selected) { onSelectionChanged(selected) }
 
     Column(
         modifier = Modifier
@@ -1767,7 +1817,6 @@ private fun HomeMenuScreen(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (!isAddingToSession) {
-                // My Scans card — matches HomeFunctionCard layout exactly
                 Card(
                     onClick = onOpenMyScans,
                     modifier = Modifier.weight(1f).height(140.dp),
@@ -1804,6 +1853,42 @@ private fun HomeMenuScreen(
                         )
                     }
                 }
+                Card(
+                    onClick = onOpenMyPersons,
+                    modifier = Modifier.weight(1f).height(140.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .background(Color(0xFFF3F3F3), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Person,
+                                contentDescription = null,
+                                tint = Primary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        Text(
+                            "My Persons",
+                            color = Color.Black,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             } else {
                 HomePlaceholderCard(modifier = Modifier.weight(1f))
             }
@@ -1827,22 +1912,6 @@ private fun HomeMenuScreen(
                 }
             }
         } else {
-            if (selected.isNotEmpty()) {
-                Button(
-                    onClick = { onStart(selected) },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        "Start Session (${selected.size} ${if (selected.size == 1) "function" else "functions"})",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                }
-            }
-
             Text(
                 text = "v${BuildConfig.VERSION_NAME}",
                 color = Color(0xFF9E9E9E),
