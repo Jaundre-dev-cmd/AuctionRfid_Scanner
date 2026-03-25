@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,9 @@ fun FarmSelectionScreen(
     onConfirm: (FarmSelection) -> Unit,
     onSkip: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
+
     var step by remember { mutableStateOf(1) } // 1 = pick person, 2 = pick farm
 
     var persons by remember { mutableStateOf<List<PersonItem>>(emptyList()) }
@@ -68,12 +72,19 @@ fun FarmSelectionScreen(
                 vet.buffalo.scanner.api.authApi.getUserPersons()
             }
             if (resp.isSuccessful) {
-                persons = parsePersons(resp.body())
+                val apiPersons = parsePersons(resp.body())
+                persons = apiPersons
+                withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
+                personsError = null
             } else {
-                personsError = "Failed to load persons (${resp.code()})"
+                val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
+                persons = cached
+                personsError = if (cached.isEmpty()) "Failed to load persons (${resp.code()})" else null
             }
         } catch (e: Exception) {
-            personsError = e.message ?: "Network error"
+            val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
+            persons = cached
+            personsError = if (cached.isEmpty()) (e.message ?: "Network error") else null
         }
         personsLoading = false
     }
@@ -90,12 +101,18 @@ fun FarmSelectionScreen(
                     vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
                 }
                 if (resp.isSuccessful) {
-                    farms = parseFarms(resp.body())
+                    val apiFarms = parseFarms(resp.body())
+                    farms = apiFarms
+                    withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
                 } else {
-                    farmsError = "Failed to load farms (${resp.code()})"
+                    val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
+                    farms = cached
+                    farmsError = if (cached.isEmpty()) "Failed to load farms (${resp.code()})" else null
                 }
             } catch (e: Exception) {
-                farmsError = e.message ?: "Network error"
+                val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
+                farms = cached
+                farmsError = if (cached.isEmpty()) (e.message ?: "Network error") else null
             }
             farmsLoading = false
         }

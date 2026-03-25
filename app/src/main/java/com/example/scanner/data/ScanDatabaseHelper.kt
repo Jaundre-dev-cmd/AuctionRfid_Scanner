@@ -8,12 +8,14 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 16
+private const val DB_VERSION = 17
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
 private const val TABLE_RFID_TAGS = "rfid_tags"
 private const val TABLE_ANIMALS = "animals"
+private const val TABLE_PERSONS = "persons"
+private const val TABLE_FARMS = "farms"
 
 /**
  * A previously-seen RFID tag from the master registry.
@@ -143,6 +145,33 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_PERSONS (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                email TEXT,
+                phone TEXT,
+                role TEXT,
+                cached_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_FARMS (
+                id INTEGER PRIMARY KEY,
+                person_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                owner TEXT,
+                province TEXT,
+                farm_name TEXT,
+                farm_number TEXT,
+                cached_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_farms_person ON $TABLE_FARMS(person_id)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -290,6 +319,35 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             }
         }
         // v16: reserved; no schema change needed
+        if (oldVersion < 17) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_PERSONS (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    email TEXT,
+                    phone TEXT,
+                    role TEXT,
+                    cached_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_FARMS (
+                    id INTEGER PRIMARY KEY,
+                    person_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    owner TEXT,
+                    province TEXT,
+                    farm_name TEXT,
+                    farm_number TEXT,
+                    cached_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_farms_person ON $TABLE_FARMS(person_id)")
+        }
     }
 
     /**
@@ -874,6 +932,126 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
+        }
+    }
+
+    // ── Persons cache ────────────────────────────────────────────────────────
+
+    fun cachePersons(persons: List<vet.buffalo.scanner.screens.PersonItem>) {
+        if (persons.isEmpty()) return
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_PERSONS, null, null)
+            val now = System.currentTimeMillis()
+            for (p in persons) {
+                writableDatabase.insert(TABLE_PERSONS, null, ContentValues().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    if (p.email != null) put("email", p.email) else putNull("email")
+                    if (p.phone != null) put("phone", p.phone) else putNull("phone")
+                    if (p.role != null) put("role", p.role) else putNull("role")
+                    put("cached_at", now)
+                })
+            }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    fun getCachedPersons(): List<vet.buffalo.scanner.screens.PersonItem> {
+        val result = mutableListOf<vet.buffalo.scanner.screens.PersonItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, email, phone, role FROM $TABLE_PERSONS ORDER BY name ASC",
+            null
+        ).use { cursor ->
+            val idIdx    = cursor.getColumnIndexOrThrow("id")
+            val nameIdx  = cursor.getColumnIndexOrThrow("name")
+            val emailIdx = cursor.getColumnIndexOrThrow("email")
+            val phoneIdx = cursor.getColumnIndexOrThrow("phone")
+            val roleIdx  = cursor.getColumnIndexOrThrow("role")
+            while (cursor.moveToNext()) {
+                result.add(
+                    vet.buffalo.scanner.screens.PersonItem(
+                        id    = cursor.getLong(idIdx),
+                        name  = cursor.getString(nameIdx),
+                        email = if (cursor.isNull(emailIdx)) null else cursor.getString(emailIdx),
+                        phone = if (cursor.isNull(phoneIdx)) null else cursor.getString(phoneIdx),
+                        role  = if (cursor.isNull(roleIdx)) null else cursor.getString(roleIdx)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun hasCachedPersons(): Boolean {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_PERSONS", null).use { c ->
+            c.moveToFirst()
+            return c.getInt(0) > 0
+        }
+    }
+
+    // ── Farms cache ──────────────────────────────────────────────────────────
+
+    fun cacheFarmsForPerson(personId: Long, farms: List<vet.buffalo.scanner.screens.FarmItem>) {
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_FARMS, "person_id = ?", arrayOf(personId.toString()))
+            val now = System.currentTimeMillis()
+            for (f in farms) {
+                writableDatabase.insert(TABLE_FARMS, null, ContentValues().apply {
+                    put("id", f.id)
+                    put("person_id", personId)
+                    put("name", f.name)
+                    if (f.owner != null) put("owner", f.owner) else putNull("owner")
+                    if (f.province != null) put("province", f.province) else putNull("province")
+                    if (f.farmName != null) put("farm_name", f.farmName) else putNull("farm_name")
+                    if (f.farmNumber != null) put("farm_number", f.farmNumber) else putNull("farm_number")
+                    put("cached_at", now)
+                })
+            }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    fun getCachedFarmsForPerson(personId: Long): List<vet.buffalo.scanner.screens.FarmItem> {
+        val result = mutableListOf<vet.buffalo.scanner.screens.FarmItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, owner, province, farm_name, farm_number FROM $TABLE_FARMS WHERE person_id = ? ORDER BY name ASC",
+            arrayOf(personId.toString())
+        ).use { cursor ->
+            val idIdx      = cursor.getColumnIndexOrThrow("id")
+            val nameIdx    = cursor.getColumnIndexOrThrow("name")
+            val ownerIdx   = cursor.getColumnIndexOrThrow("owner")
+            val provIdx    = cursor.getColumnIndexOrThrow("province")
+            val fnameIdx   = cursor.getColumnIndexOrThrow("farm_name")
+            val fnumIdx    = cursor.getColumnIndexOrThrow("farm_number")
+            while (cursor.moveToNext()) {
+                result.add(
+                    vet.buffalo.scanner.screens.FarmItem(
+                        id         = cursor.getLong(idIdx),
+                        name       = cursor.getString(nameIdx),
+                        owner      = if (cursor.isNull(ownerIdx)) null else cursor.getString(ownerIdx),
+                        province   = if (cursor.isNull(provIdx)) null else cursor.getString(provIdx),
+                        farmName   = if (cursor.isNull(fnameIdx)) null else cursor.getString(fnameIdx),
+                        farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun hasCachedFarmsForPerson(personId: Long): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_FARMS WHERE person_id = ?",
+            arrayOf(personId.toString())
+        ).use { c ->
+            c.moveToFirst()
+            return c.getInt(0) > 0
         }
     }
 }

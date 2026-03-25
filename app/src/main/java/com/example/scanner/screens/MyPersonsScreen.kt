@@ -58,6 +58,9 @@ data class FarmItem(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyPersonsScreen() {
+    val context = LocalContext.current
+    val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
+
     var persons by remember { mutableStateOf<List<PersonItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -78,12 +81,19 @@ fun MyPersonsScreen() {
                 vet.buffalo.scanner.api.authApi.getUserPersons()
             }
             if (resp.isSuccessful) {
-                persons = parsePersons(resp.body())
+                val apiPersons = parsePersons(resp.body())
+                persons = apiPersons
+                withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
+                errorMsg = null
             } else {
-                errorMsg = "Failed to load (${resp.code()})"
+                val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
+                persons = cached
+                errorMsg = if (cached.isEmpty()) "Failed to load (${resp.code()})" else null
             }
         } catch (e: Exception) {
-            errorMsg = e.message ?: "Network error"
+            val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
+            persons = cached
+            errorMsg = if (cached.isEmpty()) (e.message ?: "Network error") else null
         }
         loading = false
     }
@@ -99,12 +109,18 @@ fun MyPersonsScreen() {
                     vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
                 }
                 if (resp.isSuccessful) {
-                    farms = parseFarms(resp.body())
+                    val apiFarms = parseFarms(resp.body())
+                    farms = apiFarms
+                    withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
                 } else {
-                    farmsError = "Failed to load farms (${resp.code()})"
+                    val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
+                    farms = cached
+                    farmsError = if (cached.isEmpty()) "Failed to load farms (${resp.code()})" else null
                 }
             } catch (e: Exception) {
-                farmsError = e.message ?: "Network error"
+                val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
+                farms = cached
+                farmsError = if (cached.isEmpty()) (e.message ?: "Network error") else null
             }
             farmsLoading = false
         }
