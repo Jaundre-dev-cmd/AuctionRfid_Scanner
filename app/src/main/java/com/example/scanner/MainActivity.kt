@@ -159,9 +159,7 @@ class MainActivity : ComponentActivity() {
     private val animalsForDisplay = mutableStateListOf<vet.buffalo.scanner.data.AnimalRecord>()
     private lateinit var scanDb: ScanDatabaseHelper
 
-    private val scanToneType = mutableStateOf(2400)
     private val PREFS_SETTINGS = "scanner_settings"
-    private val KEY_SCAN_TONE = "scan_tone"
     private val serialStatusState = mutableStateOf("Opening serial…")
     private val continuousScanState = mutableStateOf(false)
     private lateinit var rfidSerial: RfidSerial
@@ -273,8 +271,6 @@ class MainActivity : ComponentActivity() {
         }
 
         loadManualLocationFromPrefs()
-        scanToneType.value = getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
-            .getInt(KEY_SCAN_TONE, 2400)
         updateNetworkState()
         startSyncRetryLoop()
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -754,8 +750,8 @@ class MainActivity : ComponentActivity() {
                                 )
                                 AppSection.MY_PERSONS -> MyPersonsScreen()
                                 AppSection.SETTINGS -> SettingsScreen(
-                                    currentTone = scanToneType.value,
-                                    onToneSelected = { setScanTone(it) }
+                                    currentTone = -1,
+                                    onToneSelected = {}
                                 )
                             }
                         }
@@ -1124,18 +1120,7 @@ class MainActivity : ComponentActivity() {
         playScanTone()
     }
 
-    private fun playScanTone() {
-        val freq = scanToneType.value
-        if (freq <= 0) return
-        vet.buffalo.scanner.screens.playSquareWave(freq, durationMs = 300)
-    }
-
-    fun setScanTone(toneType: Int) {
-        scanToneType.value = toneType
-        getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_SCAN_TONE, toneType)
-            .apply()
-    }
+    private fun playScanTone() { /* sound removed */ }
 
     private fun updateNetworkState() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -2060,11 +2045,11 @@ private fun HomeFunctionCard(
         onClick = onToggle,
         modifier = modifier.height(140.dp).alpha(if (enabled) 1f else 0.38f),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) Color(0xFFE8F0FE) else Color.White
+            containerColor = if (selected) Primary else Color.White
         ),
         shape = RoundedCornerShape(12.dp),
-        border = if (selected) BorderStroke(2.dp, Primary) else null,
-        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 4.dp else 2.dp)
+        border = if (selected) null else BorderStroke(1.dp, Color(0xFFEEEEEE)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 6.dp else 2.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -2078,7 +2063,7 @@ private fun HomeFunctionCard(
                     modifier = Modifier
                         .size(58.dp)
                         .background(
-                            if (selected) Color(0xFFD0E4FF) else Color(0xFFF3F3F3),
+                            if (selected) Color.White.copy(alpha = 0.20f) else Color(0xFFF3F3F3),
                             CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -2086,13 +2071,13 @@ private fun HomeFunctionCard(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = Primary,
+                        tint = if (selected) Color.White else Primary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
                 Text(
                     text = title,
-                    color = if (selected) Primary else Color.Black,
+                    color = if (selected) Color.White else Color.Black,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -2103,7 +2088,7 @@ private fun HomeFunctionCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                         .size(22.dp)
-                        .background(Primary, CircleShape),
+                        .background(Color.White.copy(alpha = 0.30f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

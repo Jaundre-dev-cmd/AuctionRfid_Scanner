@@ -116,12 +116,12 @@ fun FarmSelectionScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             StepDot(number = 1, label = "Person", active = step == 1, done = step > 1)
-            HorizontalDivider(modifier = Modifier.weight(1f), color = if (step > 1) Primary else Color(0xFFDDDDDD), thickness = 2.dp)
+            HorizontalDivider(modifier = Modifier.weight(1f), color = if (step > 1) Primary else Color(0xFFDDDDDD), thickness = 1.5.dp)
             StepDot(number = 2, label = "Farm", active = step == 2, done = false)
         }
 
@@ -134,17 +134,18 @@ fun FarmSelectionScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                placeholder = { Text("Search persons...", color = TextSecondary) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                placeholder = { Text("Search persons...", color = TextSecondary, fontSize = 14.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Primary,
                     unfocusedBorderColor = Color(0xFFDDDDDD),
                     focusedContainerColor = Color.White,
                     unfocusedContainerColor = Color.White
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp)
             )
 
             Box(modifier = Modifier.weight(1f)) {
@@ -155,13 +156,13 @@ fun FarmSelectionScreen(
                         if (searchQuery.isBlank()) "No persons found" else "No results for \"$searchQuery\""
                     )
                     else -> LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filteredPersons) { person ->
                             SelectablePersonCard(person = person, onClick = { loadFarmsFor(person) })
                         }
-                        item { Spacer(modifier = Modifier.height(16.dp)) }
+                        item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                 }
             }
@@ -171,9 +172,9 @@ fun FarmSelectionScreen(
                 onClick = onSkip,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Text("Skip — no farm assignment", color = TextSecondary, fontSize = 14.sp)
+                Text("Skip — no farm assignment", color = TextSecondary, fontSize = 13.sp)
             }
 
         } else {
@@ -184,22 +185,22 @@ fun FarmSelectionScreen(
                         .fillMaxWidth()
                         .background(Color.White)
                         .clickable { step = 1 }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .background(Primary.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Person, contentDescription = null, tint = Primary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Person, contentDescription = null, tint = Primary, modifier = Modifier.size(15.dp))
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Selected person", fontSize = 11.sp, color = TextSecondary)
-                        Text(person.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text("Selected person", fontSize = 10.sp, color = TextSecondary)
+                        Text(person.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     }
                     Text("Change", fontSize = 12.sp, color = Primary, fontWeight = FontWeight.Medium)
                 }
@@ -212,7 +213,7 @@ fun FarmSelectionScreen(
                     farmsError != null -> CenteredError(farmsError!!)
                     farms.isEmpty() -> CenteredEmpty("No farms found for this person")
                     else -> LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(farms) { farm ->
@@ -229,7 +230,7 @@ fun FarmSelectionScreen(
                                 )
                             })
                         }
-                        item { Spacer(modifier = Modifier.height(16.dp)) }
+                        item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                 }
             }
@@ -239,9 +240,9 @@ fun FarmSelectionScreen(
                 onClick = onSkip,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Text("Skip — no farm assignment", color = TextSecondary, fontSize = 14.sp)
+                Text("Skip — no farm assignment", color = TextSecondary, fontSize = 13.sp)
             }
         }
     }
@@ -252,19 +253,19 @@ private fun StepDot(number: Int, label: String, active: Boolean, done: Boolean) 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(22.dp)
                 .clip(CircleShape)
                 .background(if (active || done) Primary else Color(0xFFDDDDDD)),
             contentAlignment = Alignment.Center
         ) {
             if (done) {
-                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
             } else {
-                Text("$number", color = if (active) Color.White else Color(0xFF999999), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("$number", color = if (active) Color.White else Color(0xFF999999), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(label, fontSize = 10.sp, color = if (active || done) Primary else Color(0xFF999999), fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(label, fontSize = 9.sp, color = if (active || done) Primary else Color(0xFF999999), fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
     }
 }
 
@@ -277,25 +278,25 @@ private fun SelectablePersonCard(person: PersonItem, onClick: () -> Unit) {
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val initials = person.name.split(" ").take(2)
                 .mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("").ifEmpty { "?" }
             Box(
-                modifier = Modifier.size(42.dp).clip(CircleShape).background(Primary.copy(alpha = 0.12f)),
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(Primary.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(initials, color = Primary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(initials, color = Primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(person.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(person.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!person.email.isNullOrBlank()) {
                     Text(person.email, fontSize = 12.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFFBDBDBD), modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFFBDBDBD), modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -310,18 +311,18 @@ private fun SelectableFarmCard(farm: FarmItem, onClick: () -> Unit) {
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE8E8E8))
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Primary.copy(alpha = 0.10f)),
+                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(Primary.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Agriculture, contentDescription = null, tint = Primary, modifier = Modifier.size(22.dp))
+                Icon(Icons.Default.Agriculture, contentDescription = null, tint = Primary, modifier = Modifier.size(20.dp))
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(farm.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(farm.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!farm.farmName.isNullOrBlank()) {
                     val label = if (!farm.farmNumber.isNullOrBlank()) "${farm.farmName} (${farm.farmNumber})" else farm.farmName
                     Text(label, fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -330,7 +331,7 @@ private fun SelectableFarmCard(farm: FarmItem, onClick: () -> Unit) {
                     Text(farm.province, fontSize = 12.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFFBDBDBD), modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFFBDBDBD), modifier = Modifier.size(18.dp))
         }
     }
 }

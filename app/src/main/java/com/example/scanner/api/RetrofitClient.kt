@@ -44,7 +44,7 @@ private val authInterceptor = Interceptor { chain ->
 }
 
 private val loggingInterceptor = HttpLoggingInterceptor().apply {
-    level = HttpLoggingInterceptor.Level.BODY
+    level = HttpLoggingInterceptor.Level.BASIC
 }
 
 /**
