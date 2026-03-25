@@ -811,7 +811,7 @@ fun AddTagDialog(
 
                 // 2. Age Category
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Age Category", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    Text("Age Category", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -823,7 +823,7 @@ fun AddTagDialog(
                                     .weight(1f)
                                     .clickable { selectedAge = if (isSelected) null else age }
                                     .background(
-                                        if (isSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
+                                        if (isSelected) Primary else Color(0xFFECECEC),
                                         RoundedCornerShape(10.dp)
                                     )
                                     .padding(vertical = 14.dp),
@@ -831,9 +831,9 @@ fun AddTagDialog(
                             ) {
                                 Text(
                                     age,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Primary else Color(0xFF9E9E9E)
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) Color.White else Color(0xFF666666)
                                 )
                             }
                         }
@@ -845,54 +845,60 @@ fun AddTagDialog(
                     Text("Sex", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val maleSelected = selectedSex == "M"
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    selectedSex = if (maleSelected) null else "M"
-                                    selectedPregnant = null
-                                }
-                                .background(
-                                    if (maleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .padding(vertical = 28.dp),
-                            contentAlignment = Alignment.Center
+                        val maleColor = Primary
+                        Card(
+                            onClick = {
+                                selectedSex = if (maleSelected) null else "M"
+                                selectedPregnant = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (maleSelected) maleColor else Color(0xFFECECEC)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = if (maleSelected) 4.dp else 0.dp)
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("♂", fontSize = 32.sp, color = if (maleSelected) Primary else Color(0xFF9E9E9E))
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("♂", fontSize = 32.sp, color = if (maleSelected) Color.White else Color(0xFF666666))
                                 Text(
-                                    "Male", fontSize = 13.sp,
-                                    fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (maleSelected) Primary else Color(0xFF9E9E9E)
+                                    "Male", fontSize = 14.sp,
+                                    fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (maleSelected) Color.White else Color(0xFF666666)
                                 )
                             }
                         }
                         val femaleSelected = selectedSex == "F"
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    if (femaleSelected) {
-                                        selectedSex = null
-                                        selectedPregnant = null
-                                    } else {
-                                        selectedSex = "F"
-                                    }
+                        val femaleColor = Color(0xFFE91E63)
+                        Card(
+                            onClick = {
+                                if (femaleSelected) {
+                                    selectedSex = null
+                                    selectedPregnant = null
+                                } else {
+                                    selectedSex = "F"
                                 }
-                                .background(
-                                    if (femaleSelected) Primary.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .padding(vertical = 28.dp),
-                            contentAlignment = Alignment.Center
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (femaleSelected) femaleColor else Color(0xFFECECEC)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = if (femaleSelected) 4.dp else 0.dp)
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("♀", fontSize = 32.sp, color = if (femaleSelected) Primary else Color(0xFF9E9E9E))
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("♀", fontSize = 32.sp, color = if (femaleSelected) Color.White else Color(0xFF666666))
                                 Text(
-                                    "Female", fontSize = 13.sp,
-                                    fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (femaleSelected) Primary else Color(0xFF9E9E9E)
+                                    "Female", fontSize = 14.sp,
+                                    fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (femaleSelected) Color.White else Color(0xFF666666)
                                 )
                             }
                         }

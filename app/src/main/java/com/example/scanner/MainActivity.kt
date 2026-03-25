@@ -446,27 +446,6 @@ class MainActivity : ComponentActivity() {
                                                 fontSize = 18.sp,
                                                 color = Primary
                                             )
-                                            if (selectedSection == AppSection.HOME && !addingFunctionToSession && homeSelectedFunctions.value.isNotEmpty()) {
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Button(
-                                                    onClick = {
-                                                        pendingFunctions = homeSelectedFunctions.value
-                                                        addingFunctionToSession = false
-                                                        selectedSection = AppSection.FARM_SELECTION
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                                    modifier = Modifier.height(36.dp)
-                                                ) {
-                                                    Text(
-                                                        "Start Session",
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp
-                                                    )
-                                                }
-                                            }
                                         }
                                         Spacer(modifier = Modifier.weight(1f))
                                         Row(
@@ -1823,11 +1802,15 @@ private fun HomeMenuScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFFE9E9E9))
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Spacer(modifier = Modifier.height(10.dp))
+      Column(
+        modifier = Modifier
+            .weight(1f)
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+      ) {
 
         if (isAddingToSession) {
             Text(
@@ -1898,13 +1881,12 @@ private fun HomeMenuScreen(
             )
         }
 
-        Row(
+        if (!isAddingToSession) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (!isAddingToSession) {
-                Card(
-                    onClick = onOpenMyScans,
+            Card(
+                onClick = onOpenMyScans,
                     modifier = Modifier.weight(1f).height(140.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
@@ -1975,36 +1957,53 @@ private fun HomeMenuScreen(
                         )
                     }
                 }
-            } else {
-                HomePlaceholderCard(modifier = Modifier.weight(1f))
-            }
         }
 
-        // Action button
-        if (isAddingToSession) {
-            if (selected.isNotEmpty()) {
-                Button(
-                    onClick = { onAddToExistingSession(selected) },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        "Add to Session (${selected.size})",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                }
-            }
-        } else {
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}",
-                color = Color(0xFF9E9E9E),
-                fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-        }
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            color = Color(0xFF9E9E9E),
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+      }
+
+      if (isAddingToSession) {
+          if (selected.isNotEmpty()) {
+              Button(
+                  onClick = { onAddToExistingSession(selected) },
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 16.dp, vertical = 12.dp)
+                      .height(52.dp),
+                  colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                  shape = RoundedCornerShape(10.dp)
+              ) {
+                  Text(
+                      "Add to Session (${selected.size})",
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 15.sp
+                  )
+              }
+          }
+      } else if (selected.isNotEmpty()) {
+          Button(
+              onClick = { onStart(selected) },
+              modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 16.dp, vertical = 12.dp)
+                  .height(52.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Primary),
+              shape = RoundedCornerShape(10.dp)
+          ) {
+              Text(
+                  "Start Session",
+                  color = Color.White,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 15.sp
+              )
+          }
+      }
     }
 }
 
