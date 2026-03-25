@@ -388,7 +388,7 @@ private fun NumberedTagRow(
     // Status bar colour — drives the left accent bar on the card
     val statusBarColor = when (tag.syncStatus) {
         SyncStatus.SYNCED  -> Color(0xFF2E7D32)
-        SyncStatus.FAILED  -> Color(0xFFC62828)
+        SyncStatus.FAILED,
         SyncStatus.PENDING -> Color(0xFFF57F17).copy(alpha = pendingAlpha)
     }
 
@@ -460,15 +460,10 @@ private fun NumberedTagRow(
                                 tint = Color(0xFF2E7D32),
                                 modifier = Modifier.size(18.dp)
                             )
-                            SyncStatus.FAILED -> Icon(
-                                Icons.Default.Cancel,
-                                contentDescription = "Failed",
-                                tint = Color(0xFFC62828),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            SyncStatus.FAILED,
                             SyncStatus.PENDING -> Icon(
                                 Icons.Default.HourglassBottom,
-                                contentDescription = "Syncing",
+                                contentDescription = "Pending",
                                 tint = Color(0xFFF57F17),
                                 modifier = Modifier.size(18.dp).alpha(pendingAlpha)
                             )

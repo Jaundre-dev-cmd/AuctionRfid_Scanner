@@ -755,6 +755,7 @@ class MainActivity : ComponentActivity() {
                                     scanDb.updateScan(updatedTag)
                                     refreshSavedSessions()
                                 }
+                                syncTagImmediately(updatedTag)
                                 editingTag = null
                             },
                             onDismiss = { editingTag = null }
@@ -1533,8 +1534,13 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Reads every PENDING or FAILED scan from the local DB that has a cached payload
-     * and re-sends it to the server. Updates sync status and refreshes the UI list
-     * when a retry succeeds.
+     * and re-sends them all in a single bulk request.
+     *
+     * Each cached payload is a BulkScanRequest with one tag. We unwrap all of them,
+     * merge into one BulkScanRequest with N tags, and fire a single API call.
+     * This is far more efficient than N individual requests when recovering from offline.
+     *
+     * Chunked at 200 tags per request to stay within server/memory limits.
      */
     private suspend fun retrySyncPendingTags() {
         if (!::scanDb.isInitialized) return
@@ -1542,41 +1548,61 @@ class MainActivity : ComponentActivity() {
             scanDb.getPendingScans()
         }
         if (pending.isEmpty()) return
-        Log.d(TAG_LOCATION, "retrySyncPendingTags: ${pending.size} scan(s) to retry")
-        var anySucceeded = false
+        Log.d(TAG_LOCATION, "retrySyncPendingTags: ${pending.size} pending scan(s) — sending as bulk")
+
+        // Unwrap each cached payload (each is a single-tag BulkScanRequest) into a flat list.
+        // Skip any that fail to deserialise — corrupted rows should not block the rest.
+        data class TagWithId(val scanId: String, val tag: vet.buffalo.scanner.api.BulkScanTag)
+        val allTags = mutableListOf<TagWithId>()
         for (p in pending) {
             try {
-                val rawRequest = retryGson.fromJson(
-                    p.cachedPayload,
-                    vet.buffalo.scanner.api.BulkScanRequest::class.java
+                val raw = retryGson.fromJson(p.cachedPayload, vet.buffalo.scanner.api.BulkScanRequest::class.java)
+                raw.tags.forEach { t ->
+                    allTags.add(TagWithId(
+                        scanId = p.id,
+                        tag    = t.copy(
+                            latitude  = t.latitude  ?: 0.0,
+                            longitude = t.longitude ?: 0.0
+                        )
+                    ))
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_LOCATION, "retrySyncPendingTags: failed to parse payload for scan=${p.id} — skipping", e)
+            }
+        }
+        if (allTags.isEmpty()) return
+
+        // Send in chunks of 200 so we never overwhelm the server in extreme cases.
+        var anySucceeded = false
+        val chunkSize = 200
+        allTags.chunked(chunkSize).forEach { chunk ->
+            val ids   = chunk.map { it.scanId }
+            val tags  = chunk.map { it.tag }
+            try {
+                Log.d(TAG_LOCATION, "retrySyncPendingTags: sending chunk of ${tags.size} tag(s)")
+                val resp = vet.buffalo.scanner.api.authApi.bulkScan(
+                    vet.buffalo.scanner.api.BulkScanRequest(tags = tags)
                 )
-                // Patch null lat/lng — server's PHP declares these as float (not nullable)
-                val request = vet.buffalo.scanner.api.BulkScanRequest(
-                    tags = rawRequest.tags.map { t ->
-                        t.copy(latitude = t.latitude ?: 0.0, longitude = t.longitude ?: 0.0)
-                    }
-                )
-                val resp = vet.buffalo.scanner.api.authApi.bulkScan(request)
                 if (resp.isSuccessful) {
-                    Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ synced scan=${p.id}")
+                    Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ chunk of ${tags.size} synced")
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        scanDb.updateSyncStatus(p.id, SyncStatus.SYNCED)
+                        ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.SYNCED) }
                     }
-                    // Update in-memory list if this scan is in the current session
-                    val idx = scannedTags.indexOfFirst { it.id == p.id }
-                    if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = SyncStatus.SYNCED)
+                    ids.forEach { id ->
+                        val idx = scannedTags.indexOfFirst { it.id == id }
+                        if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = SyncStatus.SYNCED)
+                    }
                     anySucceeded = true
                 } else {
-                    Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} for scan=${p.id}")
+                    Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} for chunk of ${tags.size}")
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        scanDb.updateSyncStatus(p.id, SyncStatus.FAILED)
+                        ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.FAILED) }
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "retrySyncPendingTags: exception for scan=${p.id}", e)
+                Log.e(TAG_LOCATION, "retrySyncPendingTags: exception sending chunk of ${tags.size}", e)
             }
         }
-        // Refresh the My Scans table so the dots update immediately
         if (anySucceeded) refreshSavedSessions()
     }
 

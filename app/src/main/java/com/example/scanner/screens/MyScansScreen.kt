@@ -496,8 +496,8 @@ private fun DCell(
 private fun SyncStatusCell(status: SyncStatus, colWidth: Dp) {
     val (dotColor, label) = when (status) {
         SyncStatus.SYNCED  -> Color(0xFF2E7D32) to "Synced"
-        SyncStatus.PENDING -> Color(0xFF9E9E9E) to "Pending"
-        SyncStatus.FAILED  -> Color(0xFFC62828) to "Failed"
+        SyncStatus.PENDING,
+        SyncStatus.FAILED  -> Color(0xFF9E9E9E) to "Pending"
     }
     Box(
         modifier = Modifier

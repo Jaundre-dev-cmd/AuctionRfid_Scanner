@@ -62,10 +62,15 @@ fun FarmSelectionScreen(
 
     val scope = rememberCoroutineScope()
 
-    // Load persons on launch
+    // Load persons: show cache immediately, refresh from API in background
     LaunchedEffect(Unit) {
-        personsLoading = true
-        personsError = null
+        // 1. Load cache instantly — no spinner if data exists
+        val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
+        if (cached.isNotEmpty()) {
+            persons = cached
+            personsLoading = false
+        }
+        // 2. Always refresh from API in background
         try {
             val resp = withContext(Dispatchers.IO) {
                 vet.buffalo.scanner.api.authApi.getUserPersons()
@@ -75,15 +80,11 @@ fun FarmSelectionScreen(
                 persons = apiPersons
                 withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
                 personsError = null
-            } else {
-                val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
-                persons = cached
-                personsError = if (cached.isEmpty()) "Failed to load persons (${resp.code()})" else null
+            } else if (persons.isEmpty()) {
+                personsError = "Failed to load persons (${resp.code()})"
             }
         } catch (e: Exception) {
-            val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
-            persons = cached
-            personsError = if (cached.isEmpty()) (e.message ?: "Network error") else null
+            if (persons.isEmpty()) personsError = (e.message ?: "Network error")
         }
         personsLoading = false
     }
@@ -92,9 +93,17 @@ fun FarmSelectionScreen(
         selectedPerson = person
         farms = emptyList()
         farmsError = null
-        farmsLoading = true
         step = 2
         scope.launch {
+            // 1. Show cached farms instantly — no spinner if data exists
+            val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
+            if (cached.isNotEmpty()) {
+                farms = cached
+                farmsLoading = false
+            } else {
+                farmsLoading = true
+            }
+            // 2. Refresh from API in background
             try {
                 val resp = withContext(Dispatchers.IO) {
                     vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
@@ -103,15 +112,12 @@ fun FarmSelectionScreen(
                     val apiFarms = parseFarms(resp.body())
                     farms = apiFarms
                     withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
-                } else {
-                    val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
-                    farms = cached
-                    farmsError = if (cached.isEmpty()) "Failed to load farms (${resp.code()})" else null
+                    farmsError = null
+                } else if (farms.isEmpty()) {
+                    farmsError = "Failed to load farms (${resp.code()})"
                 }
             } catch (e: Exception) {
-                val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
-                farms = cached
-                farmsError = if (cached.isEmpty()) (e.message ?: "Network error") else null
+                if (farms.isEmpty()) farmsError = (e.message ?: "Network error")
             }
             farmsLoading = false
         }
