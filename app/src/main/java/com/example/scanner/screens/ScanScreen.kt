@@ -680,10 +680,12 @@ fun AddTagDialog(
     val weightScrollPx = remember(density) { with(density) { 120.dp.roundToPx() } }
     val dobScrollPx    = remember(density) { with(density) { 240.dp.roundToPx() } }
 
-    // Auto-focus Tag Number immediately so the keyboard opens as soon as the overlay appears.
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(150)
-        tagFocusRequester.requestFocus()
+    val isRescan = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
+    if (!isRescan) {
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(150)
+            tagFocusRequester.requestFocus()
+        }
     }
 
     // Auto-scroll to bottom when Female is selected so pregnancy cards are visible.

@@ -1889,6 +1889,7 @@ private fun HomeMenuScreen(
                     modifier = Modifier.weight(1f).height(140.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
@@ -1925,6 +1926,7 @@ private fun HomeMenuScreen(
                     modifier = Modifier.weight(1f).height(140.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
