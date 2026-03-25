@@ -485,8 +485,8 @@ private fun NumberedTagRow(
             val hasWeight = tag.weight != null
             val hasSex = tag.sex != null
             if (hasSex || hasVaccine || hasWeight) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     // Sex badge
                     if (hasSex) {
                         val isMale = tag.sex == "M"
@@ -495,18 +495,18 @@ private fun NumberedTagRow(
                             color = if (isMale) Color(0xFFE3F2FD) else Color(0xFFFCE4EC)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
                                     if (isMale) "♂" else "♀",
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     color = if (isMale) Color(0xFF1565C0) else Color(0xFFC2185B)
                                 )
                                 Text(
                                     if (isMale) "Male" else "Female",
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (isMale) Color(0xFF1565C0) else Color(0xFFC2185B)
                                 )
@@ -518,12 +518,12 @@ private fun NumberedTagRow(
                     if (hasVaccine) {
                         Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE8F5E9)) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF388E3C), modifier = Modifier.size(12.dp))
-                                Text("Vaccinated", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
+                                Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF388E3C), modifier = Modifier.size(11.dp))
+                                Text("Vaccinated", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
                             }
                         }
                     }
@@ -532,12 +532,12 @@ private fun NumberedTagRow(
                     if (hasWeight) {
                         Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFFF3E0)) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(12.dp))
-                                Text("${tag.weight!!.toInt()} kg", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
+                                Icon(Icons.Default.MonitorWeight, null, tint = Color(0xFFE65100), modifier = Modifier.size(11.dp))
+                                Text("${tag.weight!!.toInt()} kg", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE65100))
                             }
                         }
                     }

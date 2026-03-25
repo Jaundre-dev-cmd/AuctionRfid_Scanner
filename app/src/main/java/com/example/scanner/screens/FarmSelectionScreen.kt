@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Agriculture
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
@@ -128,24 +127,8 @@ fun FarmSelectionScreen(
             .fillMaxSize()
             .background(Color(0xFFF5F5F5))
     ) {
-        // Step indicator
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.White)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            StepDot(number = 1, label = "Person", active = step == 1, done = step > 1)
-            HorizontalDivider(modifier = Modifier.weight(1f), color = if (step > 1) Primary else Color(0xFFDDDDDD), thickness = 1.5.dp)
-            StepDot(number = 2, label = "Farm", active = step == 2, done = false)
-        }
-
-        HorizontalDivider(color = Color(0xFFEEEEEE))
-
         if (step == 1) {
-            // ── Step 1: Pick a person ─────────────────────────────────────────
+            // ── Pick a person ────────────────────────────────────────────────
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -173,7 +156,7 @@ fun FarmSelectionScreen(
                         if (searchQuery.isBlank()) "No persons found" else "No results for \"$searchQuery\""
                     )
                     else -> LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filteredPersons) { person ->
@@ -184,40 +167,43 @@ fun FarmSelectionScreen(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFFEEEEEE))
-            TextButton(
+            Button(
                 onClick = onSkip,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(44.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6D6D6)),
+                shape = RoundedCornerShape(10.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
             ) {
-                Text("Skip — no farm assignment", color = TextSecondary, fontSize = 13.sp)
+                Text("Skip — no farm assignment", color = Color(0xFF444444), fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
 
         } else {
-            // ── Step 2: Pick a farm from that person ─────────────────────────
+            // ── Pick a farm ──────────────────────────────────────────────────
             selectedPerson?.let { person ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color.White)
                         .clickable { step = 1 }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(Primary.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Person, contentDescription = null, tint = Primary, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Person, contentDescription = null, tint = Primary, modifier = Modifier.size(16.dp))
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Selected person", fontSize = 10.sp, color = TextSecondary)
-                        Text(person.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text(person.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text("Tap to change person", fontSize = 11.sp, color = TextSecondary)
                     }
                     Text("Change", fontSize = 12.sp, color = Primary, fontWeight = FontWeight.Medium)
                 }
@@ -252,37 +238,19 @@ fun FarmSelectionScreen(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFFEEEEEE))
-            TextButton(
+            Button(
                 onClick = onSkip,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(44.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6D6D6)),
+                shape = RoundedCornerShape(10.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
             ) {
-                Text("Skip — no farm assignment", color = TextSecondary, fontSize = 13.sp)
+                Text("Skip — no farm assignment", color = Color(0xFF444444), fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
-    }
-}
-
-@Composable
-private fun StepDot(number: Int, label: String, active: Boolean, done: Boolean) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(if (active || done) Primary else Color(0xFFDDDDDD)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (done) {
-                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
-            } else {
-                Text("$number", color = if (active) Color.White else Color(0xFF999999), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(label, fontSize = 9.sp, color = if (active || done) Primary else Color(0xFF999999), fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
     }
 }
 

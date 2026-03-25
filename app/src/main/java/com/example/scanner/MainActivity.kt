@@ -785,8 +785,7 @@ class MainActivity : ComponentActivity() {
                                 pendingAddTagId.value = null
                             },
                             onDismiss = {
-                                val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
-                                syncTagImmediately(if (idx >= 0) scannedTags[idx] else pendingAddTag)
+                                scannedTags.removeAll { it.id == pendingAddId }
                                 pendingAddTagId.value = null
                             }
                         )
