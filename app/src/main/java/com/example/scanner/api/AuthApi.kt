@@ -186,7 +186,8 @@ data class BulkScanResponse(
 /** A single medicine from GET /medicine/get-medicines-list */
 data class Medicine(
     val id: Long,
-    val name: String
+    val name: String,
+    @SerializedName("medicine_type_id") val medicineTypeId: Long? = null
 )
 
 /** Response wrapper for GET /medicine/get-medicines-list */
@@ -196,12 +197,36 @@ data class MedicinesListResponse(
     val status: Int?
 )
 
+/** A single medicine type from GET /medicine/search-medicine-type */
+data class MedicineType(
+    @SerializedName("id")            val id: Long,
+    @SerializedName("name")          val name: String,
+    @SerializedName("type")          val type: String,
+    @SerializedName("is_controlled") val isControlled: Boolean = false,
+    @SerializedName("is_vaccine")    val isVaccine: Boolean = false
+)
+
+/** Paginated page of medicine types */
+data class MedicineTypesPage(
+    @SerializedName("data") val data: List<MedicineType>? = null
+)
+
+/** Response wrapper for GET /medicine/search-medicine-type */
+data class MedicineTypesResponse(
+    @SerializedName("message") val message: String? = null,
+    @SerializedName("data")    val data: MedicineTypesPage? = null,
+    @SerializedName("status")  val status: Int? = null
+)
+
 interface AuthApi {
     @POST("scan-tags/bulk-scan")
     suspend fun bulkScan(@Body body: BulkScanRequest): Response<BulkScanResponse>
 
     @GET("medicine/get-medicines-list")
     suspend fun getMedicinesList(): Response<MedicinesListResponse>
+
+    @GET("medicine/search-medicine-type")
+    suspend fun searchMedicineType(): Response<MedicineTypesResponse>
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): Response<LoginResponse>
 

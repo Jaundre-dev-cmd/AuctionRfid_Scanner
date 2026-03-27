@@ -8,10 +8,11 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 18
+private const val DB_VERSION = 19
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
+private const val TABLE_MEDICINE_TYPES = "medicine_types"
 private const val TABLE_RFID_TAGS = "rfid_tags"
 private const val TABLE_ANIMALS = "animals"
 private const val TABLE_PERSONS = "persons"
@@ -116,6 +117,19 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             CREATE TABLE $TABLE_MEDICINES (
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
+                medicine_type_id INTEGER,
+                cached_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_MEDICINE_TYPES (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                type_label TEXT NOT NULL,
+                is_controlled INTEGER NOT NULL DEFAULT 0,
+                is_vaccine INTEGER NOT NULL DEFAULT 0,
                 cached_at INTEGER NOT NULL
             )
             """.trimIndent()
@@ -371,6 +385,27 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 CREATE TABLE IF NOT EXISTS $TABLE_MARKS (
                     mark_number INTEGER PRIMARY KEY,
                     name TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
+        if (oldVersion < 19) {
+            // Add medicine_type_id column to medicines
+            try {
+                db.execSQL("ALTER TABLE $TABLE_MEDICINES ADD COLUMN medicine_type_id INTEGER")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+            // Create medicine_types cache table
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_MEDICINE_TYPES (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    type_label TEXT NOT NULL,
+                    is_controlled INTEGER NOT NULL DEFAULT 0,
+                    is_vaccine INTEGER NOT NULL DEFAULT 0,
+                    cached_at INTEGER NOT NULL
                 )
                 """.trimIndent()
             )
@@ -850,6 +885,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 writableDatabase.insert(TABLE_MEDICINES, null, ContentValues().apply {
                     put("id", medicine.id)
                     put("name", medicine.name)
+                    if (medicine.medicineTypeId != null) put("medicine_type_id", medicine.medicineTypeId) else putNull("medicine_type_id")
                     put("cached_at", now)
                 })
             }
@@ -860,26 +896,74 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     }
 
     /**
-     * Get all cached medicines from local database.
+     * Get cached medicines, optionally filtered by medicine type.
      * Returns the cached list even if device has no internet.
      */
-    fun getCachedMedicines(): List<vet.buffalo.scanner.api.Medicine> {
+    fun getCachedMedicines(medicineTypeId: Long? = null): List<vet.buffalo.scanner.api.Medicine> {
         val result = mutableListOf<vet.buffalo.scanner.api.Medicine>()
-        readableDatabase.rawQuery(
-            """
-            SELECT id, name
-            FROM $TABLE_MEDICINES
-            ORDER BY name ASC
-            """.trimIndent(),
-            null
-        ).use { cursor ->
-            val idIdx = cursor.getColumnIndexOrThrow("id")
+        val (query, args) = if (medicineTypeId != null) {
+            "SELECT id, name, medicine_type_id FROM $TABLE_MEDICINES WHERE medicine_type_id = ? ORDER BY name ASC" to arrayOf(medicineTypeId.toString())
+        } else {
+            "SELECT id, name, medicine_type_id FROM $TABLE_MEDICINES ORDER BY name ASC" to null
+        }
+        readableDatabase.rawQuery(query, args).use { cursor ->
+            val idIdx   = cursor.getColumnIndexOrThrow("id")
             val nameIdx = cursor.getColumnIndexOrThrow("name")
+            val typeIdx = cursor.getColumnIndex("medicine_type_id")
             while (cursor.moveToNext()) {
                 result.add(
                     vet.buffalo.scanner.api.Medicine(
-                        id = cursor.getLong(idIdx),
-                        name = cursor.getString(nameIdx)
+                        id             = cursor.getLong(idIdx),
+                        name           = cursor.getString(nameIdx),
+                        medicineTypeId = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getLong(typeIdx) else null
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun cacheMedicineTypes(types: List<vet.buffalo.scanner.api.MedicineType>) {
+        if (types.isEmpty()) return
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_MEDICINE_TYPES, null, null)
+            val now = System.currentTimeMillis()
+            for (type in types) {
+                writableDatabase.insert(TABLE_MEDICINE_TYPES, null, ContentValues().apply {
+                    put("id", type.id)
+                    put("name", type.name)
+                    put("type_label", type.type)
+                    put("is_controlled", if (type.isControlled) 1 else 0)
+                    put("is_vaccine", if (type.isVaccine) 1 else 0)
+                    put("cached_at", now)
+                })
+            }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    fun getCachedMedicineTypes(): List<vet.buffalo.scanner.api.MedicineType> {
+        val result = mutableListOf<vet.buffalo.scanner.api.MedicineType>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, type_label, is_controlled, is_vaccine FROM $TABLE_MEDICINE_TYPES ORDER BY name ASC",
+            null
+        ).use { cursor ->
+            val idIdx           = cursor.getColumnIndexOrThrow("id")
+            val nameIdx         = cursor.getColumnIndexOrThrow("name")
+            val labelIdx        = cursor.getColumnIndexOrThrow("type_label")
+            val controlledIdx   = cursor.getColumnIndexOrThrow("is_controlled")
+            val vaccineIdx      = cursor.getColumnIndexOrThrow("is_vaccine")
+            while (cursor.moveToNext()) {
+                result.add(
+                    vet.buffalo.scanner.api.MedicineType(
+                        id           = cursor.getLong(idIdx),
+                        name         = cursor.getString(nameIdx),
+                        type         = cursor.getString(labelIdx),
+                        isControlled = cursor.getInt(controlledIdx) == 1,
+                        isVaccine    = cursor.getInt(vaccineIdx) == 1
                     )
                 )
             }

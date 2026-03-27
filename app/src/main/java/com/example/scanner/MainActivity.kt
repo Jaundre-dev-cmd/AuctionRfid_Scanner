@@ -91,6 +91,7 @@ import vet.buffalo.scanner.screens.MyScansScreen
 import vet.buffalo.scanner.screens.MyPersonsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
+import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
 import vet.buffalo.scanner.screens.AddTagDialog
 import vet.buffalo.scanner.screens.QrAuthScreen
 import vet.buffalo.scanner.screens.SettingsScreen
@@ -108,7 +109,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, FARM_SELECTION, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB, GROUPS, SETTINGS }
+private enum class AppSection { HOME, FARM_SELECTION, MEDICINE_TYPE_SELECTION, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB, GROUPS, SETTINGS }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -225,6 +226,9 @@ class MainActivity : ComponentActivity() {
     private val selectedVaccine = mutableStateOf("")
     /** The currently selected medicine id (class-level so syncTagImmediately can read it). */
     private val selectedMedicines = mutableStateOf<List<vet.buffalo.scanner.api.Medicine>>(emptyList())
+    /** The currently selected medicine type (set on the type-selection screen). */
+    private val selectedMedicineTypeId   = mutableStateOf<Long>(0L)
+    private val selectedMedicineTypeName = mutableStateOf<String>("")
     /** ID of the active local DB session. Null = no session yet; reset when user closes the session. */
     private val activeSessionId = mutableStateOf<String?>(null)
     /** Person/farm selected at session start — sent with every scan payload. */
@@ -450,8 +454,9 @@ class MainActivity : ComponentActivity() {
                                         if (addingFunctionToSession) {
                                             addingFunctionToSession = false
                                             selectedSection = AppSection.VACCINATION
-                                        } else {
-                                            selectedSection = AppSection.HOME
+                                        } else when (selectedSection) {
+                                            AppSection.VACCINE_SELECTION -> selectedSection = AppSection.MEDICINE_TYPE_SELECTION
+                                            else -> selectedSection = AppSection.HOME
                                         }
                                     },
                                                     modifier = Modifier
@@ -470,7 +475,8 @@ class MainActivity : ComponentActivity() {
                                                 when (selectedSection) {
                                                     AppSection.HOME -> ""
                                                     AppSection.FARM_SELECTION -> "Assign Farm"
-                                                    AppSection.VACCINE_SELECTION -> "Vaccine"
+                                                    AppSection.MEDICINE_TYPE_SELECTION -> ""
+                                                    AppSection.VACCINE_SELECTION -> ""
                                                     AppSection.VACCINATION -> ""
                                                     AppSection.WEIGHT_IN -> "Weight In"
                                                     AppSection.MY_SCANS -> "My Scans"
@@ -624,7 +630,7 @@ class MainActivity : ComponentActivity() {
                                         if (AppSection.VACCINATION in newFunctions && AppSection.VACCINATION !in activeFunctions) {
                                             activeFunctions = activeFunctions + newFunctions
                                             addingFunctionToSession = false
-                                            selectedSection = AppSection.VACCINE_SELECTION
+                                            selectedSection = AppSection.MEDICINE_TYPE_SELECTION
                                         } else {
                                             activeFunctions = activeFunctions + newFunctions
                                             addingFunctionToSession = false
@@ -645,7 +651,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                         activeFunctions = pendingFunctions
                                         if (AppSection.VACCINATION in pendingFunctions) {
-                                            selectedSection = AppSection.VACCINE_SELECTION
+                                            selectedSection = AppSection.MEDICINE_TYPE_SELECTION
                                         } else {
                                             selectedSection = AppSection.VACCINATION
                                         }
@@ -657,13 +663,22 @@ class MainActivity : ComponentActivity() {
                                         selectedFarmName.value   = null
                                         activeFunctions = pendingFunctions
                                         if (AppSection.VACCINATION in pendingFunctions) {
-                                            selectedSection = AppSection.VACCINE_SELECTION
+                                            selectedSection = AppSection.MEDICINE_TYPE_SELECTION
                                         } else {
                                             selectedSection = AppSection.VACCINATION
                                         }
                                     }
                                 )
+                                AppSection.MEDICINE_TYPE_SELECTION -> MedicineTypeSelectionScreen(
+                                    onTypeSelected = { type ->
+                                        selectedMedicineTypeId.value   = type.id
+                                        selectedMedicineTypeName.value = type.name
+                                        selectedSection = AppSection.VACCINE_SELECTION
+                                    }
+                                )
                                 AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
+                                    medicineTypeId   = selectedMedicineTypeId.value,
+                                    medicineTypeName = selectedMedicineTypeName.value,
                                     onNext = { medicines ->
                                         selectedMedicines.value = medicines
                                         selectedVaccine.value = medicines.joinToString(", ") { it.name }

@@ -29,6 +29,8 @@ import vet.buffalo.scanner.ui.theme.TextSecondary
 
 @Composable
 fun VaccineSelectionScreen(
+    medicineTypeId: Long,
+    medicineTypeName: String,
     onNext: (medicines: List<Medicine>) -> Unit
 ) {
     var selected by remember { mutableStateOf(setOf<Medicine>()) }
@@ -39,10 +41,10 @@ fun VaccineSelectionScreen(
     val context = LocalContext.current
     val scanDb = remember { ScanDatabaseHelper(context) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(medicineTypeId) {
         scope.launch {
-            // Show cached medicines immediately so the screen is usable in <100ms
-            val cached = scanDb.getCachedMedicines()
+            // Show cached medicines for this type immediately
+            val cached = scanDb.getCachedMedicines(medicineTypeId)
             if (cached.isNotEmpty()) {
                 medicines = cached.sortedBy { it.name.lowercase() }
                 isLoading = false
@@ -52,9 +54,10 @@ fun VaccineSelectionScreen(
             try {
                 val response = authApi.getMedicinesList()
                 if (response.isSuccessful) {
-                    val apiMedicines = response.body()?.data ?: emptyList()
-                    medicines = apiMedicines.sortedBy { it.name.lowercase() }
-                    scanDb.cacheMedicines(apiMedicines)
+                    val all = response.body()?.data ?: emptyList()
+                    scanDb.cacheMedicines(all)
+                    val filtered = all.filter { it.medicineTypeId == medicineTypeId }
+                    medicines = filtered.sortedBy { it.name.lowercase() }
                     errorMessage = null
                 } else if (cached.isEmpty()) {
                     errorMessage = "Failed to load medicines (${response.code()})"
@@ -80,7 +83,7 @@ fun VaccineSelectionScreen(
                 .padding(horizontal = 20.dp, vertical = 20.dp)
         ) {
             Text(
-                text = "Select Medicine",
+                text = "Select $medicineTypeName",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
@@ -128,9 +131,10 @@ fun VaccineSelectionScreen(
                                     try {
                                         val response = authApi.getMedicinesList()
                                         if (response.isSuccessful) {
-                                            val apiMedicines = response.body()?.data ?: emptyList()
-                                            medicines = apiMedicines.sortedBy { it.name.lowercase() }
-                                            scanDb.cacheMedicines(apiMedicines)
+                                            val all = response.body()?.data ?: emptyList()
+                                            scanDb.cacheMedicines(all)
+                                            val filtered = all.filter { it.medicineTypeId == medicineTypeId }
+                                            medicines = filtered.sortedBy { it.name.lowercase() }
                                             errorMessage = null
                                         } else {
                                             errorMessage = "Failed to load medicines (${response.code()})"

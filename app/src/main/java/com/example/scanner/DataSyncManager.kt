@@ -50,6 +50,13 @@ object DataSyncManager {
                         Log.w(TAG, "Medicines sync error: ${e.message}")
                     }
                 }
+                launch {
+                    try {
+                        syncMedicineTypes(db)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Medicine types sync error: ${e.message}")
+                    }
+                }
             }
 
             Log.d(TAG, "Background sync complete")
@@ -106,6 +113,17 @@ object DataSyncManager {
             Log.d(TAG, "Cached ${medicines.size} medicines")
         } else {
             Log.w(TAG, "getMedicinesList failed: ${resp.code()}")
+        }
+    }
+
+    private suspend fun syncMedicineTypes(db: ScanDatabaseHelper) {
+        val resp = authApi.searchMedicineType()
+        if (resp.isSuccessful) {
+            val types = resp.body()?.data?.data ?: emptyList()
+            db.cacheMedicineTypes(types)
+            Log.d(TAG, "Cached ${types.size} medicine types")
+        } else {
+            Log.w(TAG, "searchMedicineType failed: ${resp.code()}")
         }
     }
 }
