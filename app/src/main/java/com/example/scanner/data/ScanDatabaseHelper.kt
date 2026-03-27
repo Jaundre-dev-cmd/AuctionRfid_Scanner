@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 17
+private const val DB_VERSION = 18
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -16,6 +16,7 @@ private const val TABLE_RFID_TAGS = "rfid_tags"
 private const val TABLE_ANIMALS = "animals"
 private const val TABLE_PERSONS = "persons"
 private const val TABLE_FARMS = "farms"
+private const val TABLE_MARKS = "marks"
 
 /**
  * A previously-seen RFID tag from the master registry.
@@ -105,6 +106,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 sex TEXT,
                 dob TEXT,
                 is_pregnant INTEGER,
+                mark_number INTEGER NOT NULL DEFAULT 1,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -172,6 +174,14 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_farms_person ON $TABLE_FARMS(person_id)")
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_MARKS (
+                mark_number INTEGER PRIMARY KEY,
+                name TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -348,6 +358,23 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_farms_person ON $TABLE_FARMS(person_id)")
         }
+        if (oldVersion < 18) {
+            // Add mark_number to scans
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN mark_number INTEGER NOT NULL DEFAULT 1")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+            // Create marks table
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_MARKS (
+                    mark_number INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
     }
 
     /**
@@ -387,7 +414,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         sessionId: String,
         scan: ScannedTag,
         vaccineName: String? = null,
-        cachedPayload: String? = null
+        cachedPayload: String? = null,
+        markNumber: Int = 1
     ) {
         writableDatabase.insertWithOnConflict(
             TABLE_SCANS, null,
@@ -406,6 +434,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
                 if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
                 if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
+                put("mark_number", markNumber)
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
@@ -666,6 +695,8 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      */
     fun getAllScansFlat(): List<ScanTableRow> {
         val result = mutableListOf<ScanTableRow>()
+        // Pre-load all mark names so we can resolve them without extra queries per row
+        val markNames = getAllMarkNames()
         readableDatabase.rawQuery(
             """
             SELECT
@@ -673,6 +704,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 c.weight, c.visual_tag_number, c.sync_status,
                 c.sex, c.dob, c.is_pregnant,
                 c.vaccine_name AS scan_vaccine,
+                c.mark_number,
                 s.created_at  AS sess_created,
                 s.vaccine_name AS sess_vaccine
             FROM $TABLE_SCANS c
@@ -692,6 +724,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             val sexIdx         = cursor.getColumnIndex("sex")
             val dobIdx         = cursor.getColumnIndex("dob")
             val pregIdx        = cursor.getColumnIndex("is_pregnant")
+            val markNumIdx     = cursor.getColumnIndex("mark_number")
             val sessDateIdx    = cursor.getColumnIndexOrThrow("sess_created")
             val scanVaccIdx    = cursor.getColumnIndex("scan_vaccine")
             val sessVaccIdx    = cursor.getColumnIndex("sess_vaccine")
@@ -703,6 +736,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 val sex    = if (sexIdx < 0      || cursor.isNull(sexIdx))           null else cursor.getString(sexIdx)
                 val dob    = if (dobIdx < 0      || cursor.isNull(dobIdx))           null else cursor.getString(dobIdx)
                 val preg   = if (pregIdx < 0     || cursor.isNull(pregIdx))          null else cursor.getInt(pregIdx) == 1
+                val markN  = if (markNumIdx < 0  || cursor.isNull(markNumIdx))       1 else cursor.getInt(markNumIdx)
                 val vacc   = when {
                     scanVaccIdx >= 0 && !cursor.isNull(scanVaccIdx) -> cursor.getString(scanVaccIdx)
                     sessVaccIdx >= 0 && !cursor.isNull(sessVaccIdx) -> cursor.getString(sessVaccIdx)
@@ -724,7 +758,9 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                             syncStatus      = status,
                             sex             = sex,
                             dob             = dob,
-                            isPregnant      = preg
+                            isPregnant      = preg,
+                            markNumber      = markN,
+                            markName        = markNames[markN] ?: "Group $markN"
                         ),
                         sessionDate = cursor.getLong(sessDateIdx),
                         vaccineName = vacc
@@ -1052,6 +1088,64 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         ).use { c ->
             c.moveToFirst()
             return c.getInt(0) > 0
+        }
+    }
+
+    // ── Marks ─────────────────────────────────────────────────────────────────
+
+    /** Returns the custom name for a mark number, or "Mark N" if not renamed. */
+    fun getMarkName(markNumber: Int): String {
+        readableDatabase.rawQuery(
+            "SELECT name FROM $TABLE_MARKS WHERE mark_number = ?",
+            arrayOf(markNumber.toString())
+        ).use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return "Group $markNumber"
+    }
+
+    /** Stores a custom name for a mark number (upsert). */
+    fun setMarkName(markNumber: Int, name: String) {
+        writableDatabase.insertWithOnConflict(
+            TABLE_MARKS, null,
+            ContentValues().apply {
+                put("mark_number", markNumber)
+                put("name", name.trim().ifBlank { "Group $markNumber" })
+            },
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    /** Returns all stored mark names as a map of markNumber → name. */
+    fun getAllMarkNames(): Map<Int, String> {
+        val result = mutableMapOf<Int, String>()
+        readableDatabase.rawQuery(
+            "SELECT mark_number, name FROM $TABLE_MARKS",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                result[c.getInt(0)] = c.getString(1)
+            }
+        }
+        return result
+    }
+
+    // ── Logout cache wipe ────────────────────────────────────────────────────
+
+    /**
+     * Clears all user-specific cached data: persons, farms, and medicines.
+     * Call this on logout so a newly logged-in user always sees their own fresh data.
+     * Scan history (scans table) is intentionally left intact.
+     */
+    fun clearUserCache() {
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_PERSONS, null, null)
+            writableDatabase.delete(TABLE_FARMS, null, null)
+            writableDatabase.delete(TABLE_MEDICINES, null, null)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
         }
     }
 }

@@ -75,25 +75,6 @@ private fun createUnsafeOkHttpClient(): OkHttpClient {
 
 private val okHttpClient = createUnsafeOkHttpClient()
 
-/** Reuse trust-all SSL config for direct file downloads (no auth headers). */
-val downloadHttpClient: OkHttpClient = OkHttpClient.Builder()
-    .let { builder ->
-        val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-        })
-        val sslContext = SSLContext.getInstance("TLS").apply {
-            init(null, trustAllCerts, SecureRandom())
-        }
-        builder
-            .sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
-            .hostnameVerifier { _, _ -> true }
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .build()
-    }
-
 private val gson = GsonBuilder()
     .serializeSpecialFloatingPointValues()
     .serializeNulls()   // send null fields explicitly so the server receives them (e.g. latitude, longitude)
@@ -106,6 +87,30 @@ private val retrofit = Retrofit.Builder()
     .build()
 
 val authApi: AuthApi = retrofit.create(AuthApi::class.java)
+
+/**
+ * OkHttp client for downloading APK files (no auth, longer timeouts, same SSL trust
+ * workaround as the API client so downloads from www.buffalo.vet don't fail on devices
+ * that reject the server's certificate chain).
+ */
+val downloadHttpClient: OkHttpClient by lazy {
+    val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) {}
+        override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {}
+        override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+    })
+    val sslContext = SSLContext.getInstance("TLS").apply {
+        init(null, trustAllCerts, SecureRandom())
+    }
+    OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
+        .writeTimeout(300, TimeUnit.SECONDS)
+        .sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
+        .hostnameVerifier { _, _ -> true }
+        .build()
+}
+
 
 // Firebase Identity Toolkit REST API — works without Google Play Services
 private val firebaseHttpClient = OkHttpClient.Builder()

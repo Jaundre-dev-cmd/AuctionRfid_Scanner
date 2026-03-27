@@ -1,253 +1,208 @@
 package vet.buffalo.scanner.update
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import vet.buffalo.scanner.BuildConfig
+import vet.buffalo.scanner.DeviceFingerprint
 import vet.buffalo.scanner.api.authApi
 import vet.buffalo.scanner.api.downloadHttpClient
 import java.io.File
-import java.io.FileOutputStream
 
 private const val TAG = "OtaUpdateManager"
-private const val APK_BASE_URL = "https://www.buffalo.vet/storage/scanner_versions/"
-private const val APK_SITE_BASE_URL = "https://www.buffalo.vet/"
-private const val NOTIF_CHANNEL_ID = "ota_update"
-private const val NOTIF_ID = 1001
+private const val FILE_HOST = "https://www.buffalo.vet/storage/scanner_versions/"
 
-data class UpdateInfo(
-    val latestVersion: String,
-    val fileName: String,
-    val downloadUrl: String,
-    val isUpdateAvailable: Boolean
-)
+sealed class UpdateResult {
+    object UpToDate : UpdateResult()
+    data class UpdateAvailable(val versionName: String, val downloadUrl: String) : UpdateResult()
+    data class Error(val message: String) : UpdateResult()
+}
 
 object OtaUpdateManager {
 
-    suspend fun checkForUpdate(currentVersionName: String): UpdateInfo? {
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = authApi.getLastScannerVersion()
-                if (response.isSuccessful) {
-                    val body = response.body()
-                    val latestVersion = body?.scannerVersion ?: return@withContext null
-                    val rawFileName = body.file?.fileName?.trim().orEmpty()
-                    val fileName = when {
-                        rawFileName.isNotBlank() -> rawFileName.substringAfterLast("/")
-                        else -> "scanner_version_${latestVersion}.apk"
-                    }
-                    val downloadUrl = resolveDownloadUrl(rawFileName.ifBlank { fileName })
-                    val isUpdateAvailable = isServerVersionNewer(latestVersion, currentVersionName)
-                    Log.d(TAG, "Server version: $latestVersion, Current: $currentVersionName, Update needed: $isUpdateAvailable")
-                    UpdateInfo(
-                        latestVersion = latestVersion,
-                        fileName = fileName,
-                        downloadUrl = downloadUrl,
-                        isUpdateAvailable = isUpdateAvailable
-                    )
-                } else {
-                    Log.w(TAG, "Version check failed: HTTP ${response.code()}")
-                    null
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Version check error", e)
-                null
+    /**
+     * Calls GET /scanner-devices/{fingerprint}.
+     * The server returns the version assigned to this device.
+     * If it differs from the running build, returns [UpdateResult.UpdateAvailable].
+     */
+    suspend fun checkForUpdate(context: Context): UpdateResult = withContext(Dispatchers.IO) {
+        try {
+            val (fingerprint, _) = DeviceFingerprint.get(context)
+            val response = authApi.getDevice(fingerprint)
+
+            if (!response.isSuccessful) {
+                val code = response.code()
+                Log.w(TAG, "GET scanner-devices returned HTTP $code")
+                return@withContext UpdateResult.Error("Server returned HTTP $code")
             }
+
+            val body = response.body()
+            val versionInfo = body?.data?.version
+                ?: return@withContext UpdateResult.Error("Empty version info in response")
+
+            val serverVersion = versionInfo.scannerVersion?.trimStart('v', 'V')
+                ?: return@withContext UpdateResult.Error("No scanner_version in response")
+
+            val currentVersion = BuildConfig.VERSION_NAME
+
+            Log.d(TAG, "Server version: $serverVersion | App version: $currentVersion")
+
+            // Compare versions — only update if server version is strictly newer
+            if (serverVersion == currentVersion || !isNewerVersion(serverVersion, currentVersion)) {
+                return@withContext UpdateResult.UpToDate
+            }
+
+            // Build download URL: scanner_version_{version}.apk
+            val downloadUrl = "${FILE_HOST}scanner_version_${serverVersion}.apk"
+
+            Log.d(TAG, "Update available → $serverVersion | URL: $downloadUrl")
+            UpdateResult.UpdateAvailable(serverVersion, downloadUrl)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "checkForUpdate error: ${e.message}", e)
+            UpdateResult.Error(e.message ?: "Unknown error")
         }
     }
 
-    fun downloadAndInstall(context: Context, updateInfo: UpdateInfo) {
-        MainScope().launch {
-            withContext(Dispatchers.IO) {
-                try {
-                    val fileName = updateInfo.fileName
+    /**
+     * Downloads the APK from [downloadUrl] and triggers the system installer.
+     * Shows a progress callback so the UI can display download %.
+     */
+    suspend fun downloadAndInstall(
+        context: Context,
+        downloadUrl: String,
+        onProgress: (Int) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        try {
+            Log.d(TAG, "Starting download: $downloadUrl")
+            val request = Request.Builder().url(downloadUrl).build()
+            val response = downloadHttpClient.newCall(request).execute()
 
-                    // Android < 7 needs the APK in a publicly readable location
-                    // because the package installer cannot read from app private storage via file://
-                    val updateDir = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-                        val extDir = context.getExternalFilesDir(null)
-                            ?: File(context.filesDir, "updates")
-                        extDir.also { it.mkdirs() }
-                    } else {
-                        File(context.filesDir, "updates").also { it.mkdirs() }
-                    }
-
-                    val apkFile = File(updateDir, fileName)
-
-                    if (apkFile.exists()) {
-                        apkFile.delete()
-                        Log.d(TAG, "Deleted old APK: ${apkFile.absolutePath}")
-                    }
-
-                    Log.d(TAG, "Starting OkHttp download from: ${updateInfo.downloadUrl}")
-                    showDownloadingNotification(context, updateInfo.latestVersion)
-
-                    val request = Request.Builder()
-                        .url(updateInfo.downloadUrl)
-                        .build()
-
-                    val response = downloadHttpClient.newCall(request).execute()
-                    Log.d(TAG, "Download HTTP response: ${response.code}")
-
-                    if (!response.isSuccessful) {
-                        Log.e(TAG, "Download failed: HTTP ${response.code}")
-                        showErrorNotification(context, "Server returned ${response.code}")
-                        return@withContext
-                    }
-
-                    val responseBody = response.body
-                    if (responseBody == null) {
-                        Log.e(TAG, "Download response body is null")
-                        showErrorNotification(context, "Empty response from server")
-                        return@withContext
-                    }
-
-                    FileOutputStream(apkFile).use { out ->
-                        responseBody.byteStream().copyTo(out)
-                    }
-
-                    val sizeKb = apkFile.length() / 1024
-                    Log.d(TAG, "Download complete: ${apkFile.absolutePath} (${sizeKb}KB)")
-
-                    if (apkFile.length() < 1024) {
-                        Log.e(TAG, "Downloaded file is too small (${apkFile.length()} bytes), likely an error page")
-                        showErrorNotification(context, "Downloaded file is invalid")
-                        apkFile.delete()
-                        return@withContext
-                    }
-
-                    dismissNotification(context)
-
-                    withContext(Dispatchers.Main) {
-                        installApk(context, apkFile)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Download/install failed", e)
-                    showErrorNotification(context, e.message ?: "Unknown error")
+            if (!response.isSuccessful) {
+                Log.e(TAG, "Download failed: HTTP ${response.code} — $downloadUrl")
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(context, "Update download failed (HTTP ${response.code})", android.widget.Toast.LENGTH_LONG).show()
                 }
+                return@withContext
+            }
+
+            val body = response.body ?: run {
+                Log.e(TAG, "Download body is null")
+                return@withContext
+            }
+
+            val contentLength = body.contentLength()
+            Log.d(TAG, "Download started — content length: $contentLength bytes")
+
+            val downloadDir = context.getExternalFilesDir(null)
+                ?: context.filesDir
+            val apkFile = File(downloadDir, "update.apk")
+
+            body.byteStream().use { input ->
+                apkFile.outputStream().use { output ->
+                    val buffer = ByteArray(8 * 1024)
+                    var downloaded = 0L
+                    var bytes: Int
+                    while (input.read(buffer).also { bytes = it } != -1) {
+                        output.write(buffer, 0, bytes)
+                        downloaded += bytes
+                        if (contentLength > 0) {
+                            val pct = (downloaded * 100 / contentLength).toInt()
+                            withContext(Dispatchers.Main) { onProgress(pct) }
+                        }
+                    }
+                }
+            }
+
+            Log.d(TAG, "Download complete — file size: ${apkFile.length()} bytes → launching installer")
+            withContext(Dispatchers.Main) {
+                onProgress(100)
+                installApk(context, apkFile)
+            }
+
+        } catch (e: Exception) {
+            Log.e(TAG, "downloadAndInstall error: ${e.message}", e)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(context, "Update failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
 
     /**
-     * Returns true ONLY if the server version is strictly newer than the installed version.
-     * Compares each numeric segment so 1.0.35 (device) > 1.0.34 (server) → false (no update needed).
+     * Returns true if [server] is strictly newer than [current].
+     * Compares dot-separated numeric segments (e.g. "1.1.25" > "1.1.24").
      */
-    private fun isServerVersionNewer(serverVersion: String, currentVersion: String): Boolean {
-        val server = serverVersion.trim().split(".").map { it.toIntOrNull() ?: 0 }
-        val current = currentVersion.trim().split(".").map { it.toIntOrNull() ?: 0 }
-        val len = maxOf(server.size, current.size)
+    private fun isNewerVersion(server: String, current: String): Boolean {
+        val s = server.split(".").mapNotNull { it.toIntOrNull() }
+        val c = current.split(".").mapNotNull { it.toIntOrNull() }
+        val len = maxOf(s.size, c.size)
         for (i in 0 until len) {
-            val s = server.getOrElse(i) { 0 }
-            val c = current.getOrElse(i) { 0 }
-            if (s > c) return true
-            if (s < c) return false
+            val sv = s.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (sv > cv) return true
+            if (sv < cv) return false
         }
-        return false // equal — no update needed
-    }
-
-    private fun resolveDownloadUrl(fileNameOrUrl: String): String {
-        val value = fileNameOrUrl.trim()
-        return when {
-            value.startsWith("http://", ignoreCase = true) ||
-                value.startsWith("https://", ignoreCase = true) -> value
-            value.startsWith("storage/", ignoreCase = true) -> "$APK_SITE_BASE_URL${value.trimStart('/')}"
-            value.startsWith("/storage/", ignoreCase = true) -> "$APK_SITE_BASE_URL${value.trimStart('/')}"
-            else -> "$APK_BASE_URL${value.substringAfterLast("/")}"
-        }
+        return false
     }
 
     private fun installApk(context: Context, apkFile: File) {
         try {
-            // On Android 8+, the app must be granted "Install unknown apps" permission
+            // Android 8.0+ (API 26) requires the user to have granted "Install unknown apps"
+            // for this app at runtime. If not granted, redirect them to the settings screen.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!context.packageManager.canRequestPackageInstalls()) {
-                    Log.w(TAG, "Install unknown apps permission not granted — opening settings")
-                    showErrorNotification(context, "Enable 'Install unknown apps' for Scanner in Settings, then try again")
-                    val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
+                    Log.w(TAG, "REQUEST_INSTALL_PACKAGES not granted — opening settings")
+                    android.widget.Toast.makeText(
+                        context,
+                        "Please enable 'Install unknown apps' for Buffalo Scanner in Settings, then the update will retry automatically.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                        .setData(Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(settingsIntent)
                     return
                 }
             }
 
-            Log.d(TAG, "Launching installer for: ${apkFile.absolutePath} (${apkFile.length()} bytes)")
-
             val intent = Intent(Intent.ACTION_VIEW)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                // Android 7+ requires FileProvider content:// URI
-                val apkUri = FileProvider.getUriForFile(
+                // Android 7+ requires content:// URI via FileProvider
+                val uri = FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.provider",
                     apkFile
                 )
-                intent.setDataAndType(apkUri, "application/vnd.android.package-archive")
+                intent.setDataAndType(uri, "application/vnd.android.package-archive")
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                Log.d(TAG, "Using content:// URI for Android 7+: $apkUri")
             } else {
-                // Android 5/6 only supports file:// URI for package installer
-                intent.setDataAndType(Uri.fromFile(apkFile), "application/vnd.android.package-archive")
-                Log.d(TAG, "Using file:// URI for Android 5/6: ${apkFile.absolutePath}")
+                // Android 5-6: package installer expects file:// URI and the file
+                // must be world-readable
+                apkFile.setReadable(true, false)
+                intent.setDataAndType(
+                    Uri.fromFile(apkFile),
+                    "application/vnd.android.package-archive"
+                )
             }
 
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Log.d(TAG, "Launching installer for ${apkFile.absolutePath} (${apkFile.length()} bytes)")
             context.startActivity(intent)
-            Log.d(TAG, "Install intent launched successfully")
         } catch (e: Exception) {
-            Log.e(TAG, "Install intent failed: ${e.message}", e)
-            showErrorNotification(context, "Install failed: ${e.message}")
+            Log.e(TAG, "installApk failed: ${e.message}", e)
+            android.widget.Toast.makeText(
+                context,
+                "Could not open installer: ${e.message}",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }
-    }
-
-    private fun showDownloadingNotification(context: Context, version: String) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(NOTIF_CHANNEL_ID, "Scanner Updates", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
-        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Buffalo Scanner Update")
-            .setContentText("Downloading v$version...")
-            .setProgress(0, 0, true)
-            .setOngoing(true)
-            .build()
-        nm.notify(NOTIF_ID, notif)
-    }
-
-    private fun showErrorNotification(context: Context, reason: String) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(NOTIF_CHANNEL_ID, "Scanner Updates", NotificationManager.IMPORTANCE_DEFAULT)
-            )
-        }
-        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("Scanner Update Failed")
-            .setContentText(reason)
-            .setAutoCancel(true)
-            .build()
-        nm.notify(NOTIF_ID, notif)
-    }
-
-    private fun dismissNotification(context: Context) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(NOTIF_ID)
     }
 }

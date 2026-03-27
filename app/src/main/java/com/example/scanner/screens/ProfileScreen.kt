@@ -11,12 +11,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import vet.buffalo.scanner.api.UserProfile
 import vet.buffalo.scanner.auth.SessionManager
+import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.ui.theme.LoginAccent
 import vet.buffalo.scanner.ui.theme.LoginBackground
 import vet.buffalo.scanner.ui.theme.LoginInputBg
@@ -29,6 +34,8 @@ fun ProfileScreen(
     onDismiss: () -> Unit,
     onKeepBarsHidden: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var profileResult by remember { mutableStateOf<SessionManager.ProfileResult?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     val scrollState = rememberScrollState()
@@ -166,6 +173,11 @@ fun ProfileScreen(
                     OutlinedButton(
                         onClick = {
                             sessionManager.logout()
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    ScanDatabaseHelper(context).clearUserCache()
+                                }
+                            }
                             onDismiss()
                         },
                         modifier = Modifier

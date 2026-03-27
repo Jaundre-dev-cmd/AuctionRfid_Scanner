@@ -62,8 +62,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.animation.AnimatedVisibility
@@ -96,6 +99,12 @@ fun ScanScreen(
     onEditTag: (ScannedTag) -> Unit = {},
     locationState: State<Location?>,
     manualLocationState: State<Pair<Double, Double>?>,
+    showMarkBar: Boolean = false,
+    currentMarkNumber: Int = 1,
+    currentMarkName: String = "Group 1",
+    onPreviousMark: () -> Unit = {},
+    onNextMark: () -> Unit = {},
+    onRenameMark: (String) -> Unit = {},
     onSetManualLocation: (lat: Double, lng: Double) -> Unit,
     onClearManualLocation: () -> Unit,
     scannerReady: Boolean,
@@ -111,6 +120,8 @@ fun ScanScreen(
     val hasLocation = gpsLocation != null || manual != null
     val context = LocalContext.current
     var showManualLocationDialog by remember { mutableStateOf(false) }
+    var showRenameMarkDialog by remember { mutableStateOf(false) }
+    var renameMarkInput by remember(currentMarkName) { mutableStateOf(currentMarkName) }
 
     LaunchedEffect(scannedTags.size) {
         if (scannedTags.isNotEmpty()) {
@@ -285,7 +296,7 @@ fun ScanScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 80.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(scannedTags.size, key = { index -> scannedTags[index].id }) { index ->
@@ -305,6 +316,123 @@ fun ScanScreen(
             }
         }
 
+        // ── Group navigation bar — only shown when Groups function is active ──
+        // All controls require a double-tap to activate (prevents accidental taps).
+        if (showMarkBar) {
+            Surface(
+                color = Color.White,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Previous group — double-tap
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .combinedClickable(
+                                onClick = {},
+                                onDoubleClick = { if (currentMarkNumber > 1) onPreviousMark() }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.ChevronLeft,
+                            contentDescription = "Previous group",
+                            tint = if (currentMarkNumber > 1) Primary else Color(0xFFBDBDBD),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+
+                    // Group name — double-tap to rename
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                onClick = {},
+                                onDoubleClick = { showRenameMarkDialog = true }
+                            )
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = currentMarkName,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Primary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "double-tap to rename",
+                            fontSize = 11.sp,
+                            color = Color(0xFF9E9E9E),
+                            maxLines = 1
+                        )
+                    }
+
+                    // Next group — double-tap
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .combinedClickable(
+                                onClick = {},
+                                onDoubleClick = { onNextMark() }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = "Next group",
+                            tint = Primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Rename group dialog ───────────────────────────────────────────────────
+    if (showMarkBar && showRenameMarkDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameMarkDialog = false },
+            title = { Text("Rename Group $currentMarkNumber", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameMarkInput,
+                    onValueChange = { renameMarkInput = it },
+                    label = { Text("Group name") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Primary,
+                        unfocusedBorderColor = Color(0xFFDDDDDD)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = renameMarkInput.trim().ifBlank { "Group $currentMarkNumber" }
+                        onRenameMark(name)
+                        showRenameMarkDialog = false
+                    }
+                ) { Text("Save", color = Primary, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameMarkDialog = false }) {
+                    Text("Cancel", color = Color(0xFF666666))
+                }
+            }
+        )
     }
 }
 

@@ -57,6 +57,7 @@ private val DIVIDER_CLR = Color(0xFFDDDDDD)
 // ── Scanned Animals column widths ─────────────────────────────────────────────
 private val COL_NUM     = 36.dp
 private val COL_SYNC    = 72.dp
+private val COL_MARK    = 90.dp
 private val COL_WEIGHT  = 70.dp
 private val COL_TAG     = 65.dp
 private val COL_RFID    = 150.dp
@@ -278,6 +279,7 @@ private fun ScannedHeader(hScroll: ScrollState) {
     ) {
         HCell("#",         COL_NUM)
         HCell("Sync",      COL_SYNC)
+        HCell("Group",     COL_MARK)
         HCell("Weight",    COL_WEIGHT)
         HCell("Tag #",     COL_TAG)
         HCell("RFID",      COL_RFID)
@@ -305,6 +307,13 @@ private fun ScannedRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll:
         // Sync — own column
         SyncStatusCell(tag.syncStatus, COL_SYNC)
 
+        // Mark — own column
+        DCell(
+            tag.markName ?: "Mark ${tag.markNumber}", COL_MARK,
+            color = Color(0xFF6A1B9A),
+            size = 11.sp
+        )
+
         // Weight — own column
         DCell(
             tag.weight?.let { "${"%.1f".format(it)} kg" } ?: "—", COL_WEIGHT,
@@ -317,7 +326,7 @@ private fun ScannedRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll:
             bold  = !tag.visualTagNumber.isNullOrBlank(),
             color = if (!tag.visualTagNumber.isNullOrBlank()) TextPrimary else TextSecondary
         )
-        DCell(tag.tagId, COL_RFID, mono = true, size = 11.sp)
+        DCell(cleanTagIdForDisplay(tag.tagId), COL_RFID, mono = true, size = 11.sp)
         DCell(
             row.vaccineName ?: "—", COL_VACCINE,
             color = if (row.vaccineName != null) Color(0xFF388E3C) else TextSecondary
@@ -544,6 +553,22 @@ private fun EmptyState(message: String) {
 private fun formatDateTime(ts: Long): String =
     SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(ts))
 
+// ── Tag ID normalisation (mirrors MainActivity.normalizeTagNumber) ────────────
+
+/**
+ * Returns a clean, display-safe RFID tag number. Strips scanner artifact letters
+ * (e.g. 'B', 'C', 'G') and normalises 16-digit FDX-B output to the standard 15-digit
+ * format (3-digit country code + 12-digit individual number).
+ */
+private fun cleanTagIdForDisplay(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    return when (digits.length) {
+        15   -> digits
+        16   -> if (digits.startsWith("0")) digits.drop(1) else digits.dropLast(1)
+        else -> digits.ifEmpty { raw.trim() }
+    }
+}
+
 // ── CSV export ────────────────────────────────────────────────────────────────
 
 /**
@@ -564,7 +589,7 @@ fun exportScannedAnimalsCsv(context: Context, allScans: List<ScanTableRow>): Str
                 val tag = row.scan
                 val syncStatus = tag.syncStatus.name
                 val visualTag = csvEscape(tag.visualTagNumber ?: "")
-                val rfidTag = csvEscape(tag.tagId)
+                val rfidTag = csvEscape(cleanTagIdForDisplay(tag.tagId))
                 val vaccine = csvEscape(row.vaccineName ?: "")
                 val sex = when (tag.sex) { "M" -> "Male"; "F" -> "Female"; else -> "" }
                 val dob = csvEscape(tag.dob ?: "")

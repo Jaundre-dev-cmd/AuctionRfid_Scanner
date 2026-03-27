@@ -62,31 +62,31 @@ fun FarmSelectionScreen(
 
     val scope = rememberCoroutineScope()
 
-    // Load persons: show cache immediately, refresh from API in background
+    // Load persons from local cache (DataSyncManager keeps it fresh at login/startup).
+    // Fall back to a live API call only if the cache is completely empty.
     LaunchedEffect(Unit) {
-        // 1. Load cache instantly — no spinner if data exists
         val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
         if (cached.isNotEmpty()) {
             persons = cached
             personsLoading = false
-        }
-        // 2. Always refresh from API in background
-        try {
-            val resp = withContext(Dispatchers.IO) {
-                vet.buffalo.scanner.api.authApi.getUserPersons()
+        } else {
+            // First-ever launch or cache was cleared — fetch directly
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    vet.buffalo.scanner.api.authApi.getUserPersons()
+                }
+                if (resp.isSuccessful) {
+                    val apiPersons = parsePersons(resp.body())
+                    persons = apiPersons
+                    withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
+                } else {
+                    personsError = "Failed to load persons (${resp.code()})"
+                }
+            } catch (e: Exception) {
+                personsError = e.message ?: "Network error"
             }
-            if (resp.isSuccessful) {
-                val apiPersons = parsePersons(resp.body())
-                persons = apiPersons
-                withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
-                personsError = null
-            } else if (persons.isEmpty()) {
-                personsError = "Failed to load persons (${resp.code()})"
-            }
-        } catch (e: Exception) {
-            if (persons.isEmpty()) personsError = (e.message ?: "Network error")
+            personsLoading = false
         }
-        personsLoading = false
     }
 
     fun loadFarmsFor(person: PersonItem) {
@@ -95,31 +95,29 @@ fun FarmSelectionScreen(
         farmsError = null
         step = 2
         scope.launch {
-            // 1. Show cached farms instantly — no spinner if data exists
             val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
             if (cached.isNotEmpty()) {
                 farms = cached
                 farmsLoading = false
             } else {
+                // Cache miss — fetch directly (DataSyncManager may still be running)
                 farmsLoading = true
-            }
-            // 2. Refresh from API in background
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
+                try {
+                    val resp = withContext(Dispatchers.IO) {
+                        vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
+                    }
+                    if (resp.isSuccessful) {
+                        val apiFarms = parseFarms(resp.body())
+                        farms = apiFarms
+                        withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
+                    } else {
+                        farmsError = "Failed to load farms (${resp.code()})"
+                    }
+                } catch (e: Exception) {
+                    farmsError = e.message ?: "Network error"
                 }
-                if (resp.isSuccessful) {
-                    val apiFarms = parseFarms(resp.body())
-                    farms = apiFarms
-                    withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
-                    farmsError = null
-                } else if (farms.isEmpty()) {
-                    farmsError = "Failed to load farms (${resp.code()})"
-                }
-            } catch (e: Exception) {
-                if (farms.isEmpty()) farmsError = (e.message ?: "Network error")
+                farmsLoading = false
             }
-            farmsLoading = false
         }
     }
 

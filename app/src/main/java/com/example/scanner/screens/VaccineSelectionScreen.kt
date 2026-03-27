@@ -41,7 +41,14 @@ fun VaccineSelectionScreen(
 
     LaunchedEffect(Unit) {
         scope.launch {
-            // Try to load from API first
+            // Show cached medicines immediately so the screen is usable in <100ms
+            val cached = scanDb.getCachedMedicines()
+            if (cached.isNotEmpty()) {
+                medicines = cached.sortedBy { it.name.lowercase() }
+                isLoading = false
+            }
+
+            // Refresh from API in the background — updates the list silently
             try {
                 val response = authApi.getMedicinesList()
                 if (response.isSuccessful) {
@@ -49,24 +56,12 @@ fun VaccineSelectionScreen(
                     medicines = apiMedicines.sortedBy { it.name.lowercase() }
                     scanDb.cacheMedicines(apiMedicines)
                     errorMessage = null
-                } else {
-                    // API failed, fall back to cache
-                    val cached = scanDb.getCachedMedicines()
-                    medicines = cached.sortedBy { it.name.lowercase() }
-                    errorMessage = if (cached.isEmpty()) {
-                        "Failed to load medicines (${response.code()})"
-                    } else {
-                        null // Show cached data silently
-                    }
+                } else if (cached.isEmpty()) {
+                    errorMessage = "Failed to load medicines (${response.code()})"
                 }
             } catch (e: Exception) {
-                // No internet, use cache
-                val cached = scanDb.getCachedMedicines()
-                medicines = cached.sortedBy { it.name.lowercase() }
-                errorMessage = if (cached.isEmpty()) {
-                    "No connection — offline mode with no cached medicines"
-                } else {
-                    null // Show cached data silently, no error
+                if (cached.isEmpty()) {
+                    errorMessage = "No connection — offline mode with no cached medicines"
                 }
             } finally {
                 isLoading = false

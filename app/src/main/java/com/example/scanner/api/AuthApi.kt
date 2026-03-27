@@ -68,34 +68,42 @@ data class FirebaseOAuthRequest(
     @SerializedName("id_token") val idToken: String
 )
 
-/** Response from GET /scanner-version/get-last-version */
-data class ScannerVersionFile(
-    @SerializedName("file_id") val fileId: Long? = null,
-    @SerializedName("file_type") val fileType: String? = null,
-    @SerializedName("file_name") val fileName: String? = null,
+// ── OTA Version ──────────────────────────────────────────────────────────────
+
+data class DeviceVersionFile(
+    @SerializedName("id")         val id: Long? = null,
+    @SerializedName("file_name")  val fileName: String? = null,
+    @SerializedName("file_type")  val fileType: String? = null,
     @SerializedName("created_at") val createdAt: String? = null,
     @SerializedName("updated_at") val updatedAt: String? = null
 )
 
-data class ScannerVersionData(
-    val id: Long? = null,
-    @SerializedName("scanner_version") val scannerVersion: String? = null,
-    @SerializedName("is_active") val isActive: Int? = null,
-    @SerializedName("file_id") val fileId: Long? = null,
-    val file: ScannerVersionFile? = null,
-    @SerializedName("created_at") val createdAt: String? = null,
-    @SerializedName("updated_at") val updatedAt: String? = null
+data class DeviceVersionInfo(
+    @SerializedName("id")               val id: Long? = null,
+    @SerializedName("scanner_version")  val scannerVersion: String? = null,
+    @SerializedName("is_active")        val isActive: Int? = null,
+    @SerializedName("file_id")          val fileId: Long? = null,
+    @SerializedName("file")             val file: DeviceVersionFile? = null,
+    @SerializedName("created_at")       val createdAt: String? = null,
+    @SerializedName("updated_at")       val updatedAt: String? = null
 )
 
-/** Wrapper matching the actual API envelope: { "data": {...}, "message": "...", "status": 200 } */
-data class ScannerVersionResponse(
-    val data: ScannerVersionData? = null,
-    val message: String? = null,
-    val status: Int? = null
-) {
-    val scannerVersion: String? get() = data?.scannerVersion
-    val file: ScannerVersionFile? get() = data?.file
-}
+data class DeviceUpdateData(
+    @SerializedName("id")           val id: Long? = null,
+    @SerializedName("uuid")         val uuid: String? = null,
+    @SerializedName("fingerprint")  val fingerprint: String? = null,
+    @SerializedName("tag")          val tag: String? = null,
+    @SerializedName("version_id")   val versionId: Long? = null,
+    @SerializedName("version")      val version: DeviceVersionInfo? = null,
+    @SerializedName("created_at")   val createdAt: String? = null,
+    @SerializedName("updated_at")   val updatedAt: String? = null
+)
+
+data class DeviceUpdateResponse(
+    @SerializedName("message") val message: String? = null,
+    @SerializedName("data")    val data: DeviceUpdateData? = null,
+    @SerializedName("status")  val status: Int? = null
+)
 
 /** A single weight/measurement entry inside the scan's json data. */
 data class MeasurementEntry(
@@ -137,7 +145,8 @@ data class TagJsonData(
     @SerializedName("measurements")      val measurements: List<MeasurementEntry>? = null,
     @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null,
     @SerializedName("person_id")         val personId: Long? = null,
-    @SerializedName("bunr_id")           val bunrId: Long? = null
+    @SerializedName("bunr_id")           val bunrId: Long? = null,
+    @SerializedName("mark")              val mark: String? = null
 )
 
 /**
@@ -211,12 +220,19 @@ interface AuthApi {
     @GET("users/by-email")
     suspend fun getUserByEmail(@Query("email") email: String): Response<JsonObject>
 
-    /** GET https://api.buffalo.vet/api/scanner-version/get-last-version */
-    @GET("scanner-version/get-last-version")
-    suspend fun getLastScannerVersion(): Response<ScannerVersionResponse>
+    /** POST https://api.buffalo.vet/api/scanner-devices/assign-version */
+    @POST("scanner-devices/assign-version")
+    suspend fun assignVersion(@Body body: AssignVersionRequest): Response<JsonObject>
 
+    /** POST https://api.buffalo.vet/api/scanner-devices/register */
     @POST("scanner-devices/register")
-    suspend fun registerDevice(@Body body: RegisterDeviceRequest): Response<JsonObject>
+    suspend fun createDevice(@Body body: RegisterDeviceRequest): Response<JsonObject>
+
+    /** GET https://api.buffalo.vet/api/scanner-devices/{fingerprint} */
+    @GET("scanner-devices/{fingerprint}")
+    suspend fun getDevice(
+        @Path(value = "fingerprint", encoded = true) fingerprint: String
+    ): Response<DeviceUpdateResponse>
 
     @GET("persons/get-user-persons")
     suspend fun getUserPersons(): Response<JsonObject>
@@ -237,6 +253,11 @@ interface AuthApi {
 data class RegisterDeviceRequest(
     @SerializedName("fingerprint") val fingerprint: String,
     @SerializedName("tag")         val tag: String
+)
+
+data class AssignVersionRequest(
+    @SerializedName("fingerprint") val fingerprint: String,
+    @SerializedName("version_id")  val versionId: Long
 )
 
 // ── QR Auth ──────────────────────────────────────────────────────────────────

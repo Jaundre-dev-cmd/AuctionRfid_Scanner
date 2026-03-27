@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MonitorWeight
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -98,6 +99,8 @@ import vet.buffalo.scanner.screens.FarmSelectionScreen
 import vet.buffalo.scanner.screens.FarmSelection
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
+import vet.buffalo.scanner.update.OtaUpdateManager
+import vet.buffalo.scanner.update.UpdateResult
 import java.util.*
 
 private const val TAG_LOCATION = "ScannerLocation"
@@ -105,7 +108,7 @@ private const val PREFS_LOCATION = "scanner_location"
 private const val KEY_MANUAL_LAT = "manual_lat"
 private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, FARM_SELECTION, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB, SETTINGS }
+private enum class AppSection { HOME, FARM_SELECTION, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB, GROUPS, SETTINGS }
 
 private fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
@@ -138,15 +141,17 @@ data class ScannedTag(
     /** Pregnancy status — true = pregnant, false = not pregnant, null = not recorded. */
     val isPregnant: Boolean? = null,
     /** Ear tag location setting at time of scan. */
-    val earTagLocation: String? = null
+    val earTagLocation: String? = null,
+    /** The mark (group) number this tag was scanned under. */
+    val markNumber: Int = 1,
+    /** The display name of the mark at time of scan. */
+    val markName: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 class MainActivity : ComponentActivity() {
 
     private val scannedTags = mutableStateListOf<ScannedTag>()
-    /** OTA update info — non-null when an update is available. */
-    private val updateInfo = mutableStateOf<vet.buffalo.scanner.update.UpdateInfo?>(null)
     /** Saved sessions for the export list. */
     private val savedSessionsForDisplay = mutableStateListOf<ScanSession>()
     /** Scans inside a specific session (kept for compat). */
@@ -199,15 +204,12 @@ class MainActivity : ComponentActivity() {
     private val continuousScanIntervalMs = 900L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
-    private var hasTriggeredAutoUpdate = false
     private var lastUpdateCheckWasOffline = false
     private var syncRetryJob: kotlinx.coroutines.Job? = null
     private val retryGson = com.google.gson.GsonBuilder()
         .serializeNulls()
         .serializeSpecialFloatingPointValues()
         .create()
-    private val manualUpdateStatus = mutableStateOf<String?>(null)
-    private val manualUpdateInProgress = mutableStateOf(false)
     /** True when Weight In is active — set from setContent so addTag can check it. */
     private val weightInActive = mutableStateOf(false)
     /** Non-null (tag id) when an Add Tag dialog should be shown for a freshly scanned tag. */
@@ -216,6 +218,8 @@ class MainActivity : ComponentActivity() {
     private val addTagModeActive = mutableStateOf(false)
     /** True when DOB mode is active — shows the DOB field in the tag entry dialog. */
     private val dobActive = mutableStateOf(false)
+    /** True when Groups mode is active — shows the group navigation bar on the scan screen. */
+    private val groupsActive = mutableStateOf(false)
 
     /** The currently selected vaccine name (class-level so syncTagImmediately can read it). */
     private val selectedVaccine = mutableStateOf("")
@@ -228,6 +232,16 @@ class MainActivity : ComponentActivity() {
     private val selectedBunrId   = mutableStateOf<Long?>(null)
     private val selectedPersonName = mutableStateOf<String?>(null)
     private val selectedFarmName   = mutableStateOf<String?>(null)
+
+    /** Active mark (group) — 1-100, persists across the session. */
+    val currentMarkNumber = mutableStateOf(1)
+    val currentMarkName   = mutableStateOf("Group 1")
+
+    /** Non-null when an OTA update is available — holds the download URL. */
+    val updateInfo = mutableStateOf<UpdateResult.UpdateAvailable?>(null)
+    /** True while the APK is being downloaded (shows progress in banner). */
+    val updateDownloading = mutableStateOf(false)
+    val updateDownloadProgress = mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -303,11 +317,7 @@ class MainActivity : ComponentActivity() {
         }
         scanDb = ScanDatabaseHelper(this)
 
-        // Load stored token into TokenHolder BEFORE the OTA check so the request is authenticated
         SessionManager(this)
-
-        // Check for OTA update in background on startup
-        triggerAutoUpdateCheck()
 
         rfidSerial = RfidSerial(
             onTag = { addTag(it) },
@@ -349,12 +359,39 @@ class MainActivity : ComponentActivity() {
                     weightInActive.value = AppSection.WEIGHT_IN in activeFunctions && inScanScreen
                     addTagModeActive.value = AppSection.ADD_TAG in activeFunctions && inScanScreen
                     dobActive.value = AppSection.DOB in activeFunctions && inScanScreen
+                    groupsActive.value = AppSection.GROUPS in activeFunctions && inScanScreen
                 }
                 // Declared here so they're accessible from both the ScanScreen call and the dialogs below
                 var showManualAddDialog by remember { mutableStateOf(false) }
                 var editingTag by remember { mutableStateOf<ScannedTag?>(null) }
                 // Show login screen on startup if the user is not yet logged in
-                var showLoginScreen by remember { mutableStateOf(!sessionManager.isLoggedIn()) }
+                var userLoggedIn by remember { mutableStateOf(sessionManager.isLoggedIn()) }
+                var showLoginScreen by remember { mutableStateOf(!userLoggedIn) }
+                val mainScope = androidx.compose.runtime.rememberCoroutineScope()
+                // Warm the local cache whenever the user becomes (or is already) logged in.
+                // Fires on first composition if already logged in, and again after each login.
+                androidx.compose.runtime.LaunchedEffect(userLoggedIn) {
+                    if (userLoggedIn) {
+                        DataSyncManager.syncAll(context, mainScope)
+                        DeviceRegistrationManager.ensureRegistered(context, mainScope)
+                        // Check if server has assigned a newer version and auto-download it.
+                        mainScope.launch {
+                            val result = OtaUpdateManager.checkForUpdate(context)
+                            if (result is UpdateResult.UpdateAvailable) {
+                                updateInfo.value = result
+                                updateDownloading.value = true
+                                OtaUpdateManager.downloadAndInstall(
+                                    context     = context,
+                                    downloadUrl = result.downloadUrl,
+                                    onProgress  = { pct -> updateDownloadProgress.value = pct }
+                                )
+                                // Clear banner once installer is launched (or failed with a Toast).
+                                updateDownloading.value = false
+                                updateInfo.value = null
+                            }
+                        }
+                    }
+                }
                 val locationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
@@ -440,6 +477,7 @@ class MainActivity : ComponentActivity() {
                                                     AppSection.MY_PERSONS -> "My Persons"
                                                     AppSection.ADD_TAG -> "Add Tag"
                                                     AppSection.DOB -> "DOB"
+                                                    AppSection.GROUPS -> "Groups"
                                                     AppSection.SETTINGS -> "Settings"
                                                 },
                                                 fontWeight = FontWeight.SemiBold,
@@ -504,25 +542,42 @@ class MainActivity : ComponentActivity() {
                                     }
                             }
                             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
-                            // OTA Update banner — info only, updates automatically
-                            val currentUpdateInfo = updateInfo.value
-                            if (currentUpdateInfo != null) {
-                                androidx.compose.foundation.layout.Row(
+                        }
+
+                        // ── OTA Update Banner ──────────────────────────────────────────────────
+                        val pendingUpdate = updateInfo.value
+                        if (pendingUpdate != null) {
+                            val downloading = updateDownloading.value
+                            val progress = updateDownloadProgress.value
+                            Surface(
+                                color = Color(0xFF1565C0),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Color(0xFF1565C0))
                                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "Update available: v${currentUpdateInfo.latestVersion}",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Update available — v${pendingUpdate.versionName}",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = if (downloading) "Downloading… $progress%" else "Preparing download…",
+                                            color = Color(0xFFBBDEFB),
+                                            fontSize = 12.sp
+                                        )
+                                    }           // Column
+                                }               // Row
+                            }                   // Surface
+                        }                       // if (pendingUpdate != null)
+                        // ── End OTA Update Banner ──────────────────────────────────────────────
+
                         // Scanner must ONLY be active when:
                         //   1. The user is on the scan screen (VACCINATION), AND
                         //   2. No tag-entry dialog is open (pendingAddTagId == null), AND
@@ -624,6 +679,7 @@ class MainActivity : ComponentActivity() {
                                                 AppSection.WEIGHT_IN -> "Weight In"
                                                 AppSection.ADD_TAG -> "Add Tag"
                                                 AppSection.DOB -> "DOB"
+                                                AppSection.GROUPS -> "Groups"
                                                 else -> null
                                             }
                                         },
@@ -657,6 +713,7 @@ class MainActivity : ComponentActivity() {
                                             "Weight In" -> activeFunctions = activeFunctions - AppSection.WEIGHT_IN
                                             "Add Tag"   -> activeFunctions = activeFunctions - AppSection.ADD_TAG
                                             "DOB"       -> activeFunctions = activeFunctions - AppSection.DOB
+                                            "Groups"    -> activeFunctions = activeFunctions - AppSection.GROUPS
                                         }
                                         if (activeFunctions.isEmpty()) {
                                             selectedSection = AppSection.HOME
@@ -669,11 +726,36 @@ class MainActivity : ComponentActivity() {
                                     onAddFunction = {
                                         addingFunctionToSession = true
                                         selectedSection = AppSection.HOME
+                                    },
+                                    showMarkBar = AppSection.GROUPS in activeFunctions,
+                                    currentMarkNumber = currentMarkNumber.value,
+                                    currentMarkName = currentMarkName.value,
+                                    onPreviousMark = {
+                                        val n = (currentMarkNumber.value - 1).coerceAtLeast(1)
+                                        currentMarkNumber.value = n
+                                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            currentMarkName.value = scanDb.getMarkName(n)
+                                        }
+                                    },
+                                    onNextMark = {
+                                        val n = currentMarkNumber.value + 1
+                                        currentMarkNumber.value = n
+                                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            currentMarkName.value = scanDb.getMarkName(n)
+                                        }
+                                    },
+                                    onRenameMark = { newName ->
+                                        currentMarkName.value = newName
+                                        val n = currentMarkNumber.value
+                                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            scanDb.setMarkName(n, newName)
+                                        }
                                     }
                                 )
                                 AppSection.WEIGHT_IN -> WeightInScreen()
                                 AppSection.ADD_TAG -> { /* routes through VACCINATION */ }
                                 AppSection.DOB -> { /* routes through VACCINATION */ }
+                                AppSection.GROUPS -> { /* routes through VACCINATION */ }
                                 AppSection.MY_SCANS -> MyScansScreen(
                                     allScans = allScansFlat,
                                     animals = animalsForDisplay,
@@ -730,7 +812,8 @@ class MainActivity : ComponentActivity() {
                                 AppSection.MY_PERSONS -> MyPersonsScreen()
                                 AppSection.SETTINGS -> SettingsScreen(
                                     currentTone = -1,
-                                    onToneSelected = {}
+                                    onToneSelected = {},
+                                    updateInfo = updateInfo.value
                                 )
                             }
                         }
@@ -810,7 +893,9 @@ class MainActivity : ComponentActivity() {
                                     visualTagNumber = visualTagNumber,
                                     sex = sex,
                                     dob = dob,
-                                    isPregnant = isPregnant
+                                    isPregnant = isPregnant,
+                                    markNumber = currentMarkNumber.value,
+                                    markName = currentMarkName.value
                                 )
                                 scannedTags.add(0, newTag)
                                 syncTagImmediately(newTag)
@@ -828,21 +913,31 @@ class MainActivity : ComponentActivity() {
                                 sessionManager = sessionManager,
                                 onLoginSuccess = {
                                     showQrAuthScreen = false
+                                    userLoggedIn = true
                                     showLoginScreen = false
                                 },
                                 onBack = { showQrAuthScreen = false },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() }
                             )
-                        } else if (sessionManager.isLoggedIn()) {
+                        } else if (userLoggedIn) {
                             ProfileScreen(
                                 sessionManager = sessionManager,
-                                onDismiss = { showLoginScreen = false },
+                                onDismiss = {
+                                    val stillLoggedIn = sessionManager.isLoggedIn()
+                                    userLoggedIn = stillLoggedIn
+                                    showLoginScreen = !stillLoggedIn
+                                },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() }
                             )
                         } else {
                             LoginScreen(
                                 sessionManager = sessionManager,
-                                onDismiss = { if (sessionManager.isLoggedIn()) showLoginScreen = false },
+                                onDismiss = {
+                                    if (sessionManager.isLoggedIn()) {
+                                        userLoggedIn = true
+                                        showLoginScreen = false
+                                    }
+                                },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() },
                                 onQrLogin = { showQrAuthScreen = true }
                             )
@@ -975,33 +1070,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun triggerManualUpdateCheck() {
-        if (manualUpdateInProgress.value) return
-        manualUpdateInProgress.value = true
-        manualUpdateStatus.value = "Checking for update..."
-
-        val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
-        kotlinx.coroutines.MainScope().launch {
-            val info = vet.buffalo.scanner.update.OtaUpdateManager.checkForUpdate(currentVersion)
-            when {
-                info == null -> {
-                    manualUpdateStatus.value = "Update check failed. Check internet or login token."
-                }
-                !info.isUpdateAvailable -> {
-                    manualUpdateStatus.value = "No update found. You are already on v$currentVersion."
-                }
-                else -> {
-                    updateInfo.value = info
-                    manualUpdateStatus.value = "Update found: v${info.latestVersion}. Starting download..."
-                    val prefs = getSharedPreferences("ota_prefs", Context.MODE_PRIVATE)
-                    prefs.edit().putString("last_attempted_version", info.latestVersion).apply()
-                    vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
-                }
-            }
-            manualUpdateInProgress.value = false
-        }
-    }
-
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode in scannerTriggerKeyCodes) return true
         return super.onKeyUp(keyCode, event)
@@ -1040,16 +1108,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateNetworkState()
-        // After OTA install, user may press "Done" returning to old app instance.
-        // Clear the update banner if the installed version now matches the latest.
-        try {
-            val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName?.trim() ?: ""
-            val latestFromBanner = updateInfo.value?.latestVersion?.trim()
-            if (latestFromBanner != null && latestFromBanner == currentVersion) {
-                updateInfo.value = null
-                manualUpdateStatus.value = null
-            }
-        } catch (_: Exception) { }
         // Only restart scanning if on the scan screen AND no dialog is waiting for user input
         if (currentSectionForLocation == AppSection.VACCINATION && pendingAddTagId.value == null) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
@@ -1122,47 +1180,12 @@ class MainActivity : ComponentActivity() {
         }
         val wasOffline = !isNetworkConnected.value
         isNetworkConnected.value = connected
-        // If we just came online after being offline, retry the update check
+        // Retry pending scans when coming back online
         if (connected && (wasOffline || lastUpdateCheckWasOffline)) {
             lastUpdateCheckWasOffline = false
-            hasTriggeredAutoUpdate = false  // allow re-check now that we have internet
-            triggerAutoUpdateCheck()
-            // Immediately retry any scans that failed while offline
             lifecycleScope.launch { retrySyncPendingTags() }
         }
         if (!connected) lastUpdateCheckWasOffline = true
-    }
-
-    /**
-     * Checks for an OTA update and immediately starts the download+install if one is found.
-     * Safe to call multiple times — skips if already triggered in this session.
-     * The version comparison itself (isServerVersionNewer) prevents re-installing the same version.
-     */
-    private fun triggerAutoUpdateCheck() {
-        if (hasTriggeredAutoUpdate) return
-        val currentVersion = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
-        } catch (_: Exception) { "1.0" }
-        kotlinx.coroutines.MainScope().launch {
-            val info = vet.buffalo.scanner.update.OtaUpdateManager.checkForUpdate(currentVersion)
-            when {
-                info == null -> {
-                    // Network unavailable or server error — will retry when connectivity returns
-                    lastUpdateCheckWasOffline = true
-                    Log.w(TAG_LOCATION, "Update check failed — will retry when online")
-                }
-                info.isUpdateAvailable -> {
-                    hasTriggeredAutoUpdate = true
-                    updateInfo.value = info
-                    Log.d(TAG_LOCATION, "Auto-update: downloading v${info.latestVersion}")
-                    vet.buffalo.scanner.update.OtaUpdateManager.downloadAndInstall(this@MainActivity, info)
-                }
-                else -> {
-                    hasTriggeredAutoUpdate = true
-                    Log.d(TAG_LOCATION, "Already on latest version: $currentVersion")
-                }
-            }
-        }
     }
 
     private fun loadManualLocationFromPrefs() {
@@ -1396,10 +1419,11 @@ class MainActivity : ComponentActivity() {
                 val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
                 val sessionPersonId = selectedPersonId.value
                 val sessionBunrId = selectedBunrId.value
+                val tagMark = tag.markName ?: "Mark ${tag.markNumber}"
 
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || sessionPersonId != null || sessionBunrId != null) {
+                        || sessionPersonId != null || sessionBunrId != null || groupsActive.value) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
@@ -1411,14 +1435,15 @@ class MainActivity : ComponentActivity() {
                                     measurements    = measurements,
                                     vaccines        = vaccines,
                                     personId        = sessionPersonId,
-                                    bunrId          = sessionBunrId
+                                    bunrId          = sessionBunrId,
+                                    mark            = tagMark
                                 )
                             )
                     } else null
 
                 val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
                     userId                   = userId,
-                    tagNumber                = tag.tagId.replace(" ", ""),
+                    tagNumber                = normalizeTagNumber(tag.tagId),
                     scannedAt                = scannedAtStr,
                     synced                   = false,
                     // Server requires float (not null) — fall back to 0.0 when GPS has no fix
@@ -1453,10 +1478,11 @@ class MainActivity : ComponentActivity() {
                             // insertScan now stores cachedPayload atomically — retry loop can
                             // re-send this tag immediately if this upload attempt fails.
                             scanDb.insertScan(
-                                sessionId    = sessId,
-                                scan         = tag,
-                                vaccineName  = selectedVaccine.value.ifBlank { null },
-                                cachedPayload = cachedPayload
+                                sessionId     = sessId,
+                                scan          = tag,
+                                vaccineName   = selectedVaccine.value.ifBlank { null },
+                                cachedPayload = cachedPayload,
+                                markNumber    = tag.markNumber
                             )
                             scanDb.upsertRfidTag(
                                 tagId           = tag.tagId,
@@ -1482,11 +1508,6 @@ class MainActivity : ComponentActivity() {
                 if (resp.isSuccessful) {
                     Log.d(TAG_LOCATION, "syncTagImmediately: ✓ ${resp.code()} for tag=${tag.tagId}")
                     updateStatus(SyncStatus.SYNCED)
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        "Tag ${tag.tagId} sent to database ✓",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
                     if (::scanDb.isInitialized) {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             scanDb.updateSyncStatus(tag.id, SyncStatus.SYNCED)
@@ -1561,6 +1582,7 @@ class MainActivity : ComponentActivity() {
                     allTags.add(TagWithId(
                         scanId = p.id,
                         tag    = t.copy(
+                            tagNumber = normalizeTagNumber(t.tagNumber),
                             latitude  = t.latitude  ?: 0.0,
                             longitude = t.longitude ?: 0.0
                         )
@@ -1572,31 +1594,71 @@ class MainActivity : ComponentActivity() {
         }
         if (allTags.isEmpty()) return
 
-        // Send in chunks of 200 so we never overwhelm the server in extreme cases.
+        // Send in small chunks. On a server error (5xx) fall back to one-at-a-time so a single
+        // bad tag cannot block all the good ones from syncing.
         var anySucceeded = false
-        val chunkSize = 200
+        val chunkSize = 30
+
+        suspend fun markSynced(ids: List<String>) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.SYNCED) }
+            }
+            ids.forEach { id ->
+                val idx = scannedTags.indexOfFirst { it.id == id }
+                if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = SyncStatus.SYNCED)
+            }
+            anySucceeded = true
+        }
+
+        suspend fun markFailed(ids: List<String>) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.FAILED) }
+            }
+        }
+
+        // Sends a single TagWithId to the server, returns true on success.
+        suspend fun sendOne(item: TagWithId): Boolean {
+            return try {
+                val resp = vet.buffalo.scanner.api.authApi.bulkScan(
+                    vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(item.tag))
+                )
+                if (resp.isSuccessful) {
+                    markSynced(listOf(item.scanId))
+                    Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ individual tag=${item.tag.tagNumber}")
+                    true
+                } else {
+                    markFailed(listOf(item.scanId))
+                    Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} individual tag=${item.tag.tagNumber}")
+                    false
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_LOCATION, "retrySyncPendingTags: exception for individual tag=${item.tag.tagNumber}", e)
+                false
+            }
+        }
+
         allTags.chunked(chunkSize).forEach { chunk ->
-            val ids   = chunk.map { it.scanId }
-            val tags  = chunk.map { it.tag }
+            val ids  = chunk.map { it.scanId }
+            val tags = chunk.map { it.tag }
             try {
                 Log.d(TAG_LOCATION, "retrySyncPendingTags: sending chunk of ${tags.size} tag(s)")
                 val resp = vet.buffalo.scanner.api.authApi.bulkScan(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = tags)
                 )
-                if (resp.isSuccessful) {
-                    Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ chunk of ${tags.size} synced")
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.SYNCED) }
+                when {
+                    resp.isSuccessful -> {
+                        Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ chunk of ${tags.size} synced")
+                        markSynced(ids)
                     }
-                    ids.forEach { id ->
-                        val idx = scannedTags.indexOfFirst { it.id == id }
-                        if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = SyncStatus.SYNCED)
+                    resp.code() in 500..599 -> {
+                        // Server error — one bad tag may be crashing the batch.
+                        // Fall back to individual sends so good tags still sync.
+                        Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} chunk of ${tags.size} — retrying one-by-one")
+                        chunk.forEach { item -> sendOne(item) }
                     }
-                    anySucceeded = true
-                } else {
-                    Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} for chunk of ${tags.size}")
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.FAILED) }
+                    else -> {
+                        Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} for chunk of ${tags.size}")
+                        markFailed(ids)
                     }
                 }
             } catch (e: Exception) {
@@ -1606,19 +1668,46 @@ class MainActivity : ComponentActivity() {
         if (anySucceeded) refreshSavedSessions()
     }
 
+    /**
+     * Normalises a raw tag string from any scanner source into a clean, server-safe tag number.
+     *
+     * FDX-B (ISO 11785) tags are always 15 decimal digits: 3-digit country code + 12-digit
+     * individual number. Some readers append a letter (e.g. 'B', 'C', 'G') as a format/check
+     * indicator, and some output 16 digits (an extra leading zero on the individual number or a
+     * trailing check digit). This function handles all observed variants:
+     *
+     *  - Strips all non-digit characters first (removes letter suffixes / spaces).
+     *  - 15 digits → returned as-is (correct FDX-B format).
+     *  - 16 digits → drop the trailing digit when the number doesn't start with 0;
+     *                drop the leading digit when it starts with 0 (extra leading zero).
+     *  - Other lengths → return the digits-only string (best effort). Falls back to
+     *    alphanumeric (no spaces) only when the raw input contains zero digit characters
+     *    (e.g. a purely manual/visual tag ID).
+     */
+    private fun normalizeTagNumber(raw: String): String {
+        val digitsOnly = raw.filter { it.isDigit() }
+        return when (digitsOnly.length) {
+            15   -> digitsOnly
+            16   -> {
+                val fixed = if (digitsOnly.startsWith("0")) digitsOnly.drop(1) else digitsOnly.dropLast(1)
+                Log.d("Scanner", "normalizeTagNumber: 16→15 '$digitsOnly' → '$fixed'")
+                fixed
+            }
+            else -> {
+                if (digitsOnly.isNotEmpty()) {
+                    Log.d("Scanner", "normalizeTagNumber: non-standard digit count (${digitsOnly.length}) → '$digitsOnly'")
+                    digitsOnly
+                } else {
+                    raw.filter { it.isLetterOrDigit() || it == '-' }
+                }
+            }
+        }
+    }
+
     private fun addTag(tagId: String) {
         if (currentSection.value != AppSection.VACCINATION) return
 
-        val digitsOnly = tagId.filter { it.isDigit() }
-        var t: String = when (digitsOnly.length) {
-            15 -> digitsOnly
-            16 -> {
-                val fixed = if (digitsOnly.startsWith("0")) digitsOnly.drop(1) else digitsOnly.dropLast(1)
-                Log.d("Scanner", "addTag: normalised 16→15 '$digitsOnly' → '$fixed'")
-                fixed
-            }
-            else -> tagId.filter { it.isLetterOrDigit() || it == '-' }
-        }
+        var t: String = normalizeTagNumber(tagId)
         if (t.isBlank()) return
         if (t.length < 6) {
             Log.w("Scanner", "addTag: dropped noise tag '$t' (len=${t.length})")
@@ -1703,10 +1792,19 @@ class MainActivity : ComponentActivity() {
                 latitude = lat,
                 longitude = lng,
                 weight = if (weightInActive.value) knownTag.weight else null,
-                visualTagNumber = if (addTagModeActive.value) knownTag.visualTagNumber else null
+                visualTagNumber = if (addTagModeActive.value) knownTag.visualTagNumber else null,
+                markNumber = currentMarkNumber.value,
+                markName = currentMarkName.value
             )
         } else {
-            ScannedTag(id = id, tagId = t, latitude = lat, longitude = lng)
+            ScannedTag(
+                id = id,
+                tagId = t,
+                latitude = lat,
+                longitude = lng,
+                markNumber = currentMarkNumber.value,
+                markName = currentMarkName.value
+            )
         }
 
         scannedTags.add(0, newTag)
@@ -1721,14 +1819,6 @@ class MainActivity : ComponentActivity() {
                 syncTagImmediately(newTag)
             }
         }
-
-        val toastMsg = if (knownTag != null) {
-            val weightStr = knownTag.weight?.let { " · Last weight: ${"%.1f".format(it)} kg" } ?: ""
-            "Previously scanned$weightStr"
-        } else {
-            "Tag scanned: $t"
-        }
-        Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
 
         vibrateOnScan()
 
@@ -1906,12 +1996,26 @@ private fun HomeMenuScreen(
             )
         }
 
-        if (!isAddingToSession) Row(
+        // Row: Groups | My Scans
+        Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Card(
-                onClick = onOpenMyScans,
+            val groupsDisabled = isAddingToSession && AppSection.GROUPS in currentActiveFunctions
+            HomeFunctionCard(
+                title = "Groups",
+                icon = Icons.Default.Category,
+                selected = AppSection.GROUPS in selected,
+                onToggle = {
+                    if (!groupsDisabled) selected = if (AppSection.GROUPS in selected)
+                        selected - AppSection.GROUPS else selected + AppSection.GROUPS
+                },
+                enabled = !groupsDisabled,
+                modifier = Modifier.weight(1f)
+            )
+            if (!isAddingToSession) {
+                Card(
+                    onClick = onOpenMyScans,
                     modifier = Modifier.weight(1f).height(140.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
@@ -1947,43 +2051,54 @@ private fun HomeMenuScreen(
                         )
                     }
                 }
-                Card(
-                    onClick = onOpenMyPersons,
-                    modifier = Modifier.weight(1f).height(140.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+
+        // Row: My Persons | (empty)
+        if (!isAddingToSession) Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Card(
+                onClick = onOpenMyPersons,
+                modifier = Modifier.weight(1f).height(140.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
+                            .size(58.dp)
+                            .background(Color(0xFFF3F3F3), CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .background(Color(0xFFF3F3F3), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.Person,
-                                contentDescription = null,
-                                tint = Primary,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                        Text(
-                            "My Persons",
-                            color = Color.Black,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            tint = Primary,
+                            modifier = Modifier.size(32.dp)
                         )
                     }
+                    Text(
+                        "My Persons",
+                        color = Color.Black,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
                 }
+            }
+            Spacer(modifier = Modifier.weight(1f))
         }
 
         Text(

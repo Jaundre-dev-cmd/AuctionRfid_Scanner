@@ -1,8 +1,5 @@
 package vet.buffalo.scanner.screens
 
-import android.app.Activity
-import android.os.Build
-import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Agriculture
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,9 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -55,7 +48,6 @@ data class FarmItem(
     val farmNumber: String?
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyPersonsScreen() {
     val context = LocalContext.current
@@ -70,33 +62,30 @@ fun MyPersonsScreen() {
     var farms by remember { mutableStateOf<List<FarmItem>>(emptyList()) }
     var farmsLoading by remember { mutableStateOf(false) }
     var farmsError by remember { mutableStateOf<String?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        // 1. Show cache instantly — skip spinner if data exists
         val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
         if (cached.isNotEmpty()) {
             persons = cached
             loading = false
-        }
-        // 2. Refresh from API in background
-        try {
-            val resp = withContext(Dispatchers.IO) {
-                vet.buffalo.scanner.api.authApi.getUserPersons()
+        } else {
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    vet.buffalo.scanner.api.authApi.getUserPersons()
+                }
+                if (resp.isSuccessful) {
+                    val apiPersons = parsePersons(resp.body())
+                    persons = apiPersons
+                    withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
+                } else {
+                    errorMsg = "Failed to load (${resp.code()})"
+                }
+            } catch (e: Exception) {
+                errorMsg = e.message ?: "Network error"
             }
-            if (resp.isSuccessful) {
-                val apiPersons = parsePersons(resp.body())
-                persons = apiPersons
-                withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
-                errorMsg = null
-            } else if (persons.isEmpty()) {
-                errorMsg = "Failed to load (${resp.code()})"
-            }
-        } catch (e: Exception) {
-            if (persons.isEmpty()) errorMsg = (e.message ?: "Network error")
+            loading = false
         }
-        loading = false
     }
 
     fun loadFarms(person: PersonItem) {
@@ -104,34 +93,44 @@ fun MyPersonsScreen() {
         farms = emptyList()
         farmsError = null
         scope.launch {
-            // 1. Show cached farms instantly — no spinner if data exists
             val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
             if (cached.isNotEmpty()) {
                 farms = cached
                 farmsLoading = false
             } else {
                 farmsLoading = true
-            }
-            // 2. Refresh from API in background
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
+                try {
+                    val resp = withContext(Dispatchers.IO) {
+                        vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
+                    }
+                    if (resp.isSuccessful) {
+                        val apiFarms = parseFarms(resp.body())
+                        farms = apiFarms
+                        withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
+                    } else {
+                        farmsError = "Failed to load farms (${resp.code()})"
+                    }
+                } catch (e: Exception) {
+                    farmsError = e.message ?: "Network error"
                 }
-                if (resp.isSuccessful) {
-                    val apiFarms = parseFarms(resp.body())
-                    farms = apiFarms
-                    withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
-                    farmsError = null
-                } else if (farms.isEmpty()) {
-                    farmsError = "Failed to load farms (${resp.code()})"
-                }
-            } catch (e: Exception) {
-                if (farms.isEmpty()) farmsError = (e.message ?: "Network error")
+                farmsLoading = false
             }
-            farmsLoading = false
         }
     }
 
+    // ── Full-page farms overlay ──────────────────────────────────────────────
+    if (selectedPerson != null) {
+        FarmsPage(
+            person = selectedPerson!!,
+            farms = farms,
+            farmsLoading = farmsLoading,
+            farmsError = farmsError,
+            onBack = { selectedPerson = null }
+        )
+        return
+    }
+
+    // ── Persons list ─────────────────────────────────────────────────────────
     val filtered = if (searchQuery.isBlank()) persons else persons.filter {
         it.name.contains(searchQuery, ignoreCase = true) ||
         (it.email?.contains(searchQuery, ignoreCase = true) == true) ||
@@ -207,129 +206,82 @@ fun MyPersonsScreen() {
             }
         }
     }
+}
 
-    if (selectedPerson != null) {
-        ModalBottomSheet(
-            onDismissRequest = { selectedPerson = null },
-            sheetState = sheetState,
-            containerColor = Color.White,
-            windowInsets = WindowInsets(0)
-        ) {
-            val context = LocalContext.current
-            DisposableEffect(Unit) {
-                val activity = context as? Activity
-                activity?.window?.let { window ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        WindowInsetsControllerCompat(window, window.decorView).apply {
-                            hide(WindowInsetsCompat.Type.systemBars())
-                            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                        }
-                    } else {
-                        @Suppress("DEPRECATION")
-                        window.decorView.systemUiVisibility = (
-                            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            or View.SYSTEM_UI_FLAG_FULLSCREEN
-                            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        )
-                    }
+@Composable
+private fun FarmsPage(
+    person: PersonItem,
+    farms: List<FarmItem>,
+    farmsLoading: Boolean,
+    farmsError: String?,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F5F5))
+    ) {
+        // ── Top bar ──────────────────────────────────────────────────────────
+        Surface(color = Color.White, shadowElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.Close, contentDescription = "Back", tint = Color(0xFF424242))
                 }
-                onDispose {
-                    activity?.window?.let { window ->
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            WindowInsetsControllerCompat(window, window.decorView).apply {
-                                hide(WindowInsetsCompat.Type.systemBars())
-                                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                            }
-                        } else {
-                            @Suppress("DEPRECATION")
-                            window.decorView.systemUiVisibility = (
-                                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            )
-                        }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        person.name,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text("Farms", fontSize = 13.sp, color = TextSecondary)
+                }
+            }
+        }
+
+        // ── Content ──────────────────────────────────────────────────────────
+        when {
+            farmsLoading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(color = Primary, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                        Text("Loading farms...", color = TextSecondary, fontSize = 13.sp)
                     }
                 }
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            selectedPerson!!.name,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            "Farms",
-                            fontSize = 13.sp,
-                            color = TextSecondary
-                        )
-                    }
-                    IconButton(onClick = { selectedPerson = null }) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
-                    }
+            farmsError != null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(farmsError, color = Color(0xFFD32F2F), fontSize = 14.sp)
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = Color(0xFFEEEEEE))
-                Spacer(modifier = Modifier.height(12.dp))
-
-                when {
-                    farmsLoading -> {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(120.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                CircularProgressIndicator(color = Primary, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
-                                Text("Loading farms...", color = TextSecondary, fontSize = 13.sp)
-                            }
-                        }
+            }
+            farms.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No farms found for this person", color = TextSecondary, fontSize = 14.sp)
+                }
+            }
+            else -> {
+                Text(
+                    "${farms.size} farm${if (farms.size != 1) "s" else ""}",
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(farms) { _, farm ->
+                        FarmCard(farm)
                     }
-                    farmsError != null -> {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(100.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(farmsError!!, color = Color(0xFFD32F2F), fontSize = 14.sp)
-                        }
-                    }
-                    farms.isEmpty() -> {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(100.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("No farms found for this person", color = TextSecondary, fontSize = 14.sp)
-                        }
-                    }
-                    else -> {
-                        Text(
-                            "${farms.size} farm${if (farms.size != 1) "s" else ""}",
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                        farms.forEach { farm ->
-                            FarmCard(farm)
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
-                    }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
             }
         }
