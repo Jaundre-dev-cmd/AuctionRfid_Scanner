@@ -494,6 +494,12 @@ internal fun parseFarms(body: JsonObject?): List<FarmItem> {
     val results = mutableListOf<FarmItem>()
     val dataArray = when {
         body.has("data") && body.get("data").isJsonArray -> body.getAsJsonArray("data")
+        body.has("data") && body.get("data").isJsonObject -> {
+            // Paginated response: { "data": { "data": [...] } }
+            val dataObj = body.getAsJsonObject("data")
+            if (dataObj.has("data") && dataObj.get("data").isJsonArray) dataObj.getAsJsonArray("data")
+            else return emptyList()
+        }
         body.isJsonArray -> body.asJsonArray
         else -> return emptyList()
     }

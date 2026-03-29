@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 19
+private const val DB_VERSION = 20
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -176,14 +176,15 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         db.execSQL(
             """
             CREATE TABLE $TABLE_FARMS (
-                id INTEGER PRIMARY KEY,
+                id INTEGER NOT NULL,
                 person_id INTEGER NOT NULL,
                 name TEXT NOT NULL,
                 owner TEXT,
                 province TEXT,
                 farm_name TEXT,
                 farm_number TEXT,
-                cached_at INTEGER NOT NULL
+                cached_at INTEGER NOT NULL,
+                PRIMARY KEY (id, person_id)
             )
             """.trimIndent()
         )
@@ -359,14 +360,15 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS $TABLE_FARMS (
-                    id INTEGER PRIMARY KEY,
+                    id INTEGER NOT NULL,
                     person_id INTEGER NOT NULL,
                     name TEXT NOT NULL,
                     owner TEXT,
                     province TEXT,
                     farm_name TEXT,
                     farm_number TEXT,
-                    cached_at INTEGER NOT NULL
+                    cached_at INTEGER NOT NULL,
+                    PRIMARY KEY (id, person_id)
                 )
                 """.trimIndent()
             )
@@ -409,6 +411,40 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 )
                 """.trimIndent()
             )
+        }
+        if (oldVersion < 20) {
+            // Rebuild farms table with composite PRIMARY KEY (id, person_id).
+            // The old schema used id alone as the PK, which caused silent transaction
+            // rollbacks whenever two persons shared the same farm id — dropping all
+            // farms for the second person in the cache.
+            // Farms are a pure cache so dropping and recreating is safe; DataSyncManager
+            // will re-populate from the API on the next startup sync.
+            db.execSQL("DROP TABLE IF EXISTS ${TABLE_FARMS}_old")
+            db.execSQL("ALTER TABLE $TABLE_FARMS RENAME TO ${TABLE_FARMS}_old")
+            db.execSQL(
+                """
+                CREATE TABLE $TABLE_FARMS (
+                    id INTEGER NOT NULL,
+                    person_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    owner TEXT,
+                    province TEXT,
+                    farm_name TEXT,
+                    farm_number TEXT,
+                    cached_at INTEGER NOT NULL,
+                    PRIMARY KEY (id, person_id)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_farms_person ON $TABLE_FARMS(person_id)")
+            // Best-effort copy of data that doesn't violate the new composite key
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO $TABLE_FARMS (id, person_id, name, owner, province, farm_name, farm_number, cached_at)
+                SELECT id, person_id, name, owner, province, farm_name, farm_number, cached_at FROM ${TABLE_FARMS}_old
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE IF EXISTS ${TABLE_FARMS}_old")
         }
     }
 
@@ -538,6 +574,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         writableDatabase.update(
             TABLE_SCANS,
             ContentValues().apply {
+                put("timestamp", scan.timestamp)
                 if (scan.latitude != null) put("latitude", scan.latitude) else putNull("latitude")
                 if (scan.longitude != null) put("longitude", scan.longitude) else putNull("longitude")
                 if (scan.weight != null) put("weight", scan.weight) else putNull("weight")
@@ -1120,7 +1157,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             writableDatabase.delete(TABLE_FARMS, "person_id = ?", arrayOf(personId.toString()))
             val now = System.currentTimeMillis()
             for (f in farms) {
-                writableDatabase.insert(TABLE_FARMS, null, ContentValues().apply {
+                writableDatabase.insertWithOnConflict(TABLE_FARMS, null, ContentValues().apply {
                     put("id", f.id)
                     put("person_id", personId)
                     put("name", f.name)
@@ -1129,7 +1166,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                     if (f.farmName != null) put("farm_name", f.farmName) else putNull("farm_name")
                     if (f.farmNumber != null) put("farm_number", f.farmNumber) else putNull("farm_number")
                     put("cached_at", now)
-                })
+                }, SQLiteDatabase.CONFLICT_REPLACE)
             }
             writableDatabase.setTransactionSuccessful()
         } finally {
@@ -1227,6 +1264,7 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             writableDatabase.delete(TABLE_PERSONS, null, null)
             writableDatabase.delete(TABLE_FARMS, null, null)
             writableDatabase.delete(TABLE_MEDICINES, null, null)
+            writableDatabase.delete(TABLE_MEDICINE_TYPES, null, null)
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()

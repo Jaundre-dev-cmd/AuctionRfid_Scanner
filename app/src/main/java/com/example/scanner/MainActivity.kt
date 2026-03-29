@@ -843,12 +843,31 @@ class MainActivity : ComponentActivity() {
                             prefillDob = tagToEdit.dob,
                             prefillPregnant = tagToEdit.isPregnant,
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                                // Stamp a new timestamp so the buffer table entry reflects
+                                // when the data was updated, not when it was first scanned.
+                                val editedAt = System.currentTimeMillis()
                                 val idx = scannedTags.indexOfFirst { it.id == tagToEdit.id }
                                 val updatedTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
+                                    val t = scannedTags[idx].copy(
+                                        timestamp = editedAt,
+                                        visualTagNumber = visualTagNumber,
+                                        weight = weight,
+                                        sex = sex,
+                                        dob = dob,
+                                        isPregnant = isPregnant,
+                                        syncStatus = SyncStatus.PENDING
+                                    )
                                     scannedTags[idx] = t
                                     t
-                                } else tagToEdit.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
+                                } else tagToEdit.copy(
+                                    timestamp = editedAt,
+                                    visualTagNumber = visualTagNumber,
+                                    weight = weight,
+                                    sex = sex,
+                                    dob = dob,
+                                    isPregnant = isPregnant,
+                                    syncStatus = SyncStatus.PENDING
+                                )
                                 if (::scanDb.isInitialized) {
                                     scanDb.updateScan(updatedTag)
                                     refreshSavedSessions()

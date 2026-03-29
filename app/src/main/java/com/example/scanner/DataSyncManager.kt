@@ -9,6 +9,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import vet.buffalo.scanner.api.authApi
+import vet.buffalo.scanner.api.toUserProfile
+import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.screens.parseFarms
 import vet.buffalo.scanner.screens.parsePersons
@@ -18,24 +20,40 @@ import vet.buffalo.scanner.screens.parsePersons
  * All operations run on IO threads and are completely silent — no UI interaction.
  *
  * Call [syncAll] once after the user is confirmed logged in.
- * Persons → farms (parallel per person) → medicines are fetched and cached.
- * Screens then load instantly from the local DB without waiting for the network.
+ * User profile, persons → farms (batched parallel per person), medicines, and
+ * medicine types are all fetched and cached so screens load instantly from the DB.
  */
 object DataSyncManager {
 
     private const val TAG = "DataSyncManager"
 
     /**
+     * Maximum number of person-farm requests to run concurrently.
+     * Keeps the server from being hit with hundreds of simultaneous requests when
+     * an account has many persons (400+).
+     */
+    private const val FARM_FETCH_CONCURRENCY = 10
+
+    /**
      * Fire-and-forget: launches a background coroutine in [scope] that fetches and
-     * caches all persons, their farms, and medicines. Safe to call multiple times.
+     * caches user profile, all persons, their farms, medicines, and medicine types.
+     * Safe to call multiple times.
      */
     fun syncAll(context: Context, scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             val db = ScanDatabaseHelper(context)
+            val session = SessionManager(context)
             Log.d(TAG, "Background sync started")
 
-            // Run persons+farms and medicines concurrently
+            // Run all top-level sync tasks concurrently
             coroutineScope {
+                launch {
+                    try {
+                        syncUserProfile(session)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "User profile sync error: ${e.message}")
+                    }
+                }
                 launch {
                     try {
                         syncPersonsAndFarms(db)
@@ -63,6 +81,21 @@ object DataSyncManager {
         }
     }
 
+    // ── User profile ──────────────────────────────────────────────────────────
+
+    private suspend fun syncUserProfile(session: SessionManager) {
+        val resp = authApi.getMe()
+        if (resp.isSuccessful) {
+            val profile = resp.body()?.toUserProfile()
+            if (profile != null) {
+                session.saveProfile(profile)
+                Log.d(TAG, "User profile refreshed: ${profile.displayName()}")
+            }
+        } else {
+            Log.w(TAG, "getMe failed: ${resp.code()}")
+        }
+    }
+
     // ── Persons + Farms ───────────────────────────────────────────────────────
 
     private suspend fun syncPersonsAndFarms(db: ScanDatabaseHelper) {
@@ -79,27 +112,29 @@ object DataSyncManager {
         }
 
         db.cachePersons(persons)
-        Log.d(TAG, "Cached ${persons.size} persons")
+        Log.d(TAG, "Cached ${persons.size} persons — fetching farms in batches of $FARM_FETCH_CONCURRENCY")
 
-        // Fetch every person's farms in parallel so the total time equals the
-        // slowest single request, not the sum of all requests.
-        coroutineScope {
-            persons.map { person ->
-                async {
-                    try {
-                        val farmsResp = authApi.getPersonFarms(person.id)
-                        if (farmsResp.isSuccessful) {
-                            val farms = parseFarms(farmsResp.body())
-                            db.cacheFarmsForPerson(person.id, farms)
-                            Log.d(TAG, "Cached ${farms.size} farms for person ${person.id}")
-                        } else {
-                            Log.w(TAG, "getPersonFarms(${person.id}) failed: ${farmsResp.code()}")
+        // Process in chunks to avoid firing hundreds of simultaneous HTTP requests.
+        // Each chunk runs its requests in parallel; chunks themselves are sequential.
+        persons.chunked(FARM_FETCH_CONCURRENCY).forEach { chunk ->
+            coroutineScope {
+                chunk.map { person ->
+                    async {
+                        try {
+                            val farmsResp = authApi.getPersonFarms(person.id)
+                            if (farmsResp.isSuccessful) {
+                                val farms = parseFarms(farmsResp.body())
+                                db.cacheFarmsForPerson(person.id, farms)
+                                Log.d(TAG, "Cached ${farms.size} farms for person ${person.id}")
+                            } else {
+                                Log.w(TAG, "getPersonFarms(${person.id}) failed: ${farmsResp.code()}")
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "getPersonFarms(${person.id}) error: ${e.message}")
                         }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "getPersonFarms(${person.id}) error: ${e.message}")
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
     }
 
