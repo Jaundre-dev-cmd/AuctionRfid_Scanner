@@ -18,10 +18,22 @@ import java.io.File
 
 private const val TAG = "OtaUpdateManager"
 private const val FILE_HOST = "https://www.buffalo.vet/storage/scanner_versions/"
+private const val PREFS_OTA        = "ota_prefs"
+private const val KEY_LAST_VERSION = "last_installer_launched_version"
 
 sealed class UpdateResult {
     object UpToDate : UpdateResult()
-    data class UpdateAvailable(val versionName: String, val downloadUrl: String) : UpdateResult()
+    /**
+     * @param alreadyAttempted true when we previously launched the system installer
+     * for this exact version but the device is still on an older build — meaning
+     * the installation failed.  The UI should require an explicit user tap to retry
+     * instead of auto-downloading, breaking any potential install-fail → recheck loop.
+     */
+    data class UpdateAvailable(
+        val versionName: String,
+        val downloadUrl: String,
+        val alreadyAttempted: Boolean = false
+    ) : UpdateResult()
     data class Error(val message: String) : UpdateResult()
 }
 
@@ -47,7 +59,9 @@ object OtaUpdateManager {
             val versionInfo = body?.data?.version
                 ?: return@withContext UpdateResult.Error("Empty version info in response")
 
-            val serverVersion = versionInfo.scannerVersion?.trimStart('v', 'V')
+            val serverVersion = versionInfo.scannerVersion
+                ?.trimStart('v', 'V')
+                ?.trim()                     // guard against trailing whitespace from the server
                 ?: return@withContext UpdateResult.Error("No scanner_version in response")
 
             val currentVersion = BuildConfig.VERSION_NAME
@@ -56,20 +70,51 @@ object OtaUpdateManager {
 
             // Compare versions — only update if server version is strictly newer
             if (serverVersion == currentVersion || !isNewerVersion(serverVersion, currentVersion)) {
+                // We are up-to-date: clear any "already attempted" marker so the next
+                // genuine update can auto-download normally.
+                clearInstallerRecord(context)
                 return@withContext UpdateResult.UpToDate
             }
 
             // Build download URL: scanner_version_{version}.apk
             val downloadUrl = "${FILE_HOST}scanner_version_${serverVersion}.apk"
 
-            Log.d(TAG, "Update available → $serverVersion | URL: $downloadUrl")
-            UpdateResult.UpdateAvailable(serverVersion, downloadUrl)
+            // If we already launched the installer for this exact version but the device
+            // is still on the old build, the installation failed.  Flag it so the caller
+            // can require an explicit user tap instead of looping forever.
+            val alreadyAttempted = lastInstallerLaunchedVersion(context) == serverVersion
+
+            Log.d(TAG, "Update available → $serverVersion | alreadyAttempted=$alreadyAttempted | URL: $downloadUrl")
+            UpdateResult.UpdateAvailable(serverVersion, downloadUrl, alreadyAttempted)
 
         } catch (e: Exception) {
             Log.e(TAG, "checkForUpdate error: ${e.message}", e)
             UpdateResult.Error(e.message ?: "Unknown error")
         }
     }
+
+    // ── Install-attempt tracking ──────────────────────────────────────────────
+
+    /**
+     * Call this immediately before launching the system installer so that if the
+     * installation fails and the app is restarted we know not to auto-download again.
+     */
+    fun markInstallerLaunched(context: Context, version: String) {
+        context.getSharedPreferences(PREFS_OTA, Context.MODE_PRIVATE)
+            .edit().putString(KEY_LAST_VERSION, version).apply()
+        Log.d(TAG, "Marked installer launched for $version")
+    }
+
+    private fun lastInstallerLaunchedVersion(context: Context): String? =
+        context.getSharedPreferences(PREFS_OTA, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_VERSION, null)
+
+    private fun clearInstallerRecord(context: Context) {
+        context.getSharedPreferences(PREFS_OTA, Context.MODE_PRIVATE)
+            .edit().remove(KEY_LAST_VERSION).apply()
+    }
+
+    // ── Download + install ────────────────────────────────────────────────────
 
     /**
      * Downloads the APK from [downloadUrl] and triggers the system installer.
@@ -124,6 +169,12 @@ object OtaUpdateManager {
             Log.d(TAG, "Download complete — file size: ${apkFile.length()} bytes → launching installer")
             withContext(Dispatchers.Main) {
                 onProgress(100)
+                // Record that we attempted this install *before* launching the system
+                // installer.  If the install fails and the app restarts, checkForUpdate
+                // will see alreadyAttempted=true and require a user tap to retry.
+                markInstallerLaunched(context, downloadUrl
+                    .substringAfterLast("scanner_version_")
+                    .removeSuffix(".apk"))
                 installApk(context, apkFile)
             }
 

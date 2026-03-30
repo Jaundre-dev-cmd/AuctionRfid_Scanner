@@ -2,6 +2,7 @@ package vet.buffalo.scanner.api
 
 import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -259,11 +260,15 @@ interface AuthApi {
         @Path(value = "fingerprint", encoded = true) fingerprint: String
     ): Response<DeviceUpdateResponse>
 
+    // ResponseBody return type — Retrofit delivers the raw stream without running it
+    // through the Gson converter. This prevents OOM on large person/farm responses
+    // (400+ records) because the converter would otherwise buffer the entire JSON tree
+    // into memory as a JsonObject before parsing.
     @GET("persons/get-user-persons")
-    suspend fun getUserPersons(): Response<JsonObject>
+    suspend fun getUserPersons(): Response<ResponseBody>
 
     @GET("farms/get-person-farms")
-    suspend fun getPersonFarms(@Query("personId") personId: Long): Response<JsonObject>
+    suspend fun getPersonFarms(@Query("personId") personId: Long): Response<ResponseBody>
 
     @POST("qr-auth/initiate")
     suspend fun qrAuthInitiate(): Response<QrAuthInitiateResponse>

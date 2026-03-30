@@ -23,10 +23,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.gson.JsonObject
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.ResponseBody
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
@@ -92,29 +95,50 @@ fun MyPersonsScreen() {
         selectedPerson = person
         farms = emptyList()
         farmsError = null
+        // Set loading=true BEFORE the coroutine launches so the spinner appears
+        // immediately instead of briefly showing "No farms found".
+        farmsLoading = true
         scope.launch {
+            // Serve from cache if available
             val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
             if (cached.isNotEmpty()) {
                 farms = cached
                 farmsLoading = false
-            } else {
-                farmsLoading = true
-                try {
-                    val resp = withContext(Dispatchers.IO) {
-                        vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
-                    }
-                    if (resp.isSuccessful) {
-                        val apiFarms = parseFarms(resp.body())
-                        farms = apiFarms
-                        withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
-                    } else {
-                        farmsError = "Failed to load farms (${resp.code()})"
-                    }
-                } catch (e: Exception) {
-                    farmsError = e.message ?: "Network error"
-                }
-                farmsLoading = false
+                return@launch
             }
+
+            // Live fetch with up to 3 attempts — retries only on 5xx server errors.
+            // Parsing runs on the IO dispatcher because it streams the ResponseBody.
+            try {
+                var apiFarms: List<FarmItem>? = null
+                var lastCode = 0
+                for (attempt in 1..3) {
+                    val (parsed, code) = withContext(Dispatchers.IO) {
+                        val resp = vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
+                        if (resp.isSuccessful) {
+                            Pair(parseFarms(resp.body()), 0)
+                        } else {
+                            val c = resp.code()
+                            resp.errorBody()?.close()
+                            Pair(null, c)
+                        }
+                    }
+                    if (parsed != null) { apiFarms = parsed; break }
+                    lastCode = code
+                    // Do not retry on 4xx client errors (auth, not-found, etc.)
+                    if (code < 500 || attempt == 3) break
+                    delay(500L * attempt) // 500 ms, then 1 000 ms
+                }
+                if (apiFarms != null) {
+                    farms = apiFarms
+                    withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
+                } else {
+                    farmsError = "Failed to load farms ($lastCode)"
+                }
+            } catch (e: Exception) {
+                farmsError = e.message ?: "Network error"
+            }
+            farmsLoading = false
         }
     }
 
@@ -125,7 +149,8 @@ fun MyPersonsScreen() {
             farms = farms,
             farmsLoading = farmsLoading,
             farmsError = farmsError,
-            onBack = { selectedPerson = null }
+            onBack = { selectedPerson = null },
+            onRetry = { selectedPerson?.let { loadFarms(it) } }
         )
         return
     }
@@ -214,7 +239,8 @@ private fun FarmsPage(
     farms: List<FarmItem>,
     farmsLoading: Boolean,
     farmsError: String?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -258,7 +284,23 @@ private fun FarmsPage(
             }
             farmsError != null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(farmsError, color = Color(0xFFD32F2F), fontSize = 14.sp)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            farmsError,
+                            color = Color(0xFFD32F2F),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                        ) {
+                            Text("Retry", color = Color.White)
+                        }
+                    }
                 }
             }
             farms.isEmpty() -> {
@@ -450,92 +492,228 @@ private fun PersonCard(person: PersonItem, onClick: () -> Unit = {}) {
     }
 }
 
-internal fun parsePersons(body: JsonObject?): List<PersonItem> {
+// ── Streaming JSON parsers ────────────────────────────────────────────────────
+//
+// Both parsers use Gson's JsonReader (token-based, SAX-style) so they never
+// materialise the full server response as a Java object tree.  Memory usage is
+// proportional to the number of results returned, NOT the size of the JSON —
+// critical for responses with 400+ persons / farms.
+//
+// Supported response shapes (all three parsers handle all three):
+//   • { "data": [ … ] }            — flat array under "data"
+//   • { "data": { "data": [ … ] } } — paginated wrapper
+//   • [ … ]                         — bare root array
+
+internal fun parsePersons(body: ResponseBody?): List<PersonItem> {
     if (body == null) return emptyList()
     val results = mutableListOf<PersonItem>()
-
-    val dataArray = when {
-        body.has("data") && body.get("data").isJsonArray -> body.getAsJsonArray("data")
-        body.has("data") && body.get("data").isJsonObject -> {
-            val dataObj = body.getAsJsonObject("data")
-            if (dataObj.has("data") && dataObj.get("data").isJsonArray) dataObj.getAsJsonArray("data")
-            else return emptyList()
-        }
-        body.isJsonArray -> body.asJsonArray
-        else -> return emptyList()
-    }
-
-    for (element in dataArray) {
-        if (!element.isJsonObject) continue
-        val obj = element.asJsonObject
-        val id = obj.tryLong("id") ?: continue
-        val name = obj.tryString("full_name", "name", "first_name") ?: "Unknown"
-        val email = obj.tryString("email")
-        val phone = obj.tryString("phone", "phone_number", "mobile")
-        val role = obj.tryString("role", "position", "type")
-        results.add(PersonItem(id = id, name = name, email = email, phone = phone, role = role))
+    val reader = JsonReader(body.charStream())
+    reader.isLenient = true
+    try {
+        parsePersonsRoot(reader, results)
+    } catch (e: Exception) {
+        android.util.Log.w("ParsePersons", "Streaming parse error: ${e.message}")
+    } finally {
+        runCatching { reader.close() }
     }
     return results
 }
 
-private fun JsonObject.tryString(vararg keys: String): String? {
-    for (k in keys) {
-        if (!has(k) || get(k).isJsonNull) continue
-        try {
-            val s = get(k).asString
-            if (s.isNotBlank()) return s
-        } catch (_: Exception) { }
+private fun parsePersonsRoot(reader: JsonReader, out: MutableList<PersonItem>) {
+    when (reader.peek()) {
+        JsonToken.BEGIN_ARRAY  -> readPersonArray(reader, out)
+        JsonToken.BEGIN_OBJECT -> {
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "data" -> when (reader.peek()) {
+                        JsonToken.BEGIN_ARRAY  -> readPersonArray(reader, out)
+                        JsonToken.BEGIN_OBJECT -> {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                if (reader.nextName() == "data" && reader.peek() == JsonToken.BEGIN_ARRAY)
+                                    readPersonArray(reader, out)
+                                else reader.skipValue()
+                            }
+                            reader.endObject()
+                        }
+                        else -> reader.skipValue()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+        }
+        else -> {}
     }
-    return null
 }
 
-internal fun parseFarms(body: JsonObject?): List<FarmItem> {
-    if (body == null) return emptyList()
-    val results = mutableListOf<FarmItem>()
-    val dataArray = when {
-        body.has("data") && body.get("data").isJsonArray -> body.getAsJsonArray("data")
-        body.has("data") && body.get("data").isJsonObject -> {
-            // Paginated response: { "data": { "data": [...] } }
-            val dataObj = body.getAsJsonObject("data")
-            if (dataObj.has("data") && dataObj.get("data").isJsonArray) dataObj.getAsJsonArray("data")
-            else return emptyList()
-        }
-        body.isJsonArray -> body.asJsonArray
-        else -> return emptyList()
-    }
-    for (element in dataArray) {
-        if (!element.isJsonObject) continue
-        val wrapper = element.asJsonObject
-        // The API wraps each entry in a "bunr" object
-        val bunr = if (wrapper.has("bunr") && wrapper.get("bunr").isJsonObject)
-            wrapper.getAsJsonObject("bunr")
-        else
-            wrapper
-        val id = bunr.tryLong("id") ?: continue
-        val name = bunr.tryString("name") ?: "Unnamed"
-        val owner = bunr.tryString("owner")
-        val province = bunr.tryString("province")
-        // Pull first farm's name/number from the nested farms array
-        var farmName: String? = null
-        var farmNumber: String? = null
-        if (bunr.has("farms") && bunr.get("farms").isJsonArray) {
-            val farmsArr = bunr.getAsJsonArray("farms")
-            if (farmsArr.size() > 0 && farmsArr[0].isJsonObject) {
-                val f = farmsArr[0].asJsonObject
-                farmName = f.tryString("farmname")
-                farmNumber = f.tryString("farmnr")
+private fun readPersonArray(reader: JsonReader, out: MutableList<PersonItem>) {
+    reader.beginArray()
+    while (reader.hasNext()) {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue }
+        reader.beginObject()
+        var id: Long? = null
+        var fullName: String? = null
+        var firstName: String? = null
+        var nameField: String? = null
+        var email: String? = null
+        var phone: String? = null
+        var role: String? = null
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "id"                            -> id        = streamReadLong(reader)
+                "full_name"                     -> fullName  = streamReadString(reader)
+                "name"                          -> nameField = streamReadString(reader)
+                "first_name"                    -> firstName = streamReadString(reader)
+                "email"                         -> email     = streamReadString(reader)
+                "phone", "phone_number", "mobile" ->
+                    if (phone == null) phone = streamReadString(reader) else reader.skipValue()
+                "role", "position", "type"      ->
+                    if (role == null) role = streamReadString(reader) else reader.skipValue()
+                else -> reader.skipValue()
             }
         }
-        results.add(FarmItem(id = id, name = name, owner = owner, province = province, farmName = farmName, farmNumber = farmNumber))
+        reader.endObject()
+        val name = (fullName ?: nameField ?: firstName)?.takeIf { it.isNotBlank() } ?: "Unknown"
+        if (id != null) out.add(PersonItem(id = id, name = name, email = email, phone = phone, role = role))
+    }
+    reader.endArray()
+}
+
+internal fun parseFarms(body: ResponseBody?): List<FarmItem> {
+    if (body == null) return emptyList()
+    val results = mutableListOf<FarmItem>()
+    val reader = JsonReader(body.charStream())
+    reader.isLenient = true
+    try {
+        parseFarmsRoot(reader, results)
+    } catch (e: Exception) {
+        android.util.Log.w("ParseFarms", "Streaming parse error: ${e.message}")
+    } finally {
+        runCatching { reader.close() }
     }
     return results
 }
 
-private fun JsonObject.tryLong(vararg keys: String): Long? {
-    for (k in keys) {
-        if (!has(k) || get(k).isJsonNull) continue
-        try { return get(k).asLong } catch (_: Exception) { }
-        try { return get(k).asString.toLongOrNull() } catch (_: Exception) { }
+private fun parseFarmsRoot(reader: JsonReader, out: MutableList<FarmItem>) {
+    when (reader.peek()) {
+        JsonToken.BEGIN_ARRAY  -> readFarmArray(reader, out)
+        JsonToken.BEGIN_OBJECT -> {
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "data" -> when (reader.peek()) {
+                        JsonToken.BEGIN_ARRAY  -> readFarmArray(reader, out)
+                        JsonToken.BEGIN_OBJECT -> {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                if (reader.nextName() == "data" && reader.peek() == JsonToken.BEGIN_ARRAY)
+                                    readFarmArray(reader, out)
+                                else reader.skipValue()
+                            }
+                            reader.endObject()
+                        }
+                        else -> reader.skipValue()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+        }
+        else -> {}
     }
-    return null
 }
+
+private fun readFarmArray(reader: JsonReader, out: MutableList<FarmItem>) {
+    reader.beginArray()
+    while (reader.hasNext()) {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue }
+        readFarmEntry(reader)?.let { out.add(it) }
+    }
+    reader.endArray()
+}
+
+private fun readFarmEntry(reader: JsonReader): FarmItem? {
+    // Collect both top-level fields and optional "bunr"-wrapped fields.
+    // When a "bunr" object is present, its values take priority.
+    var topId: Long? = null;     var topName: String? = null;   var topOwner: String? = null
+    var topProv: String? = null; var topFarmName: String? = null; var topFarmNr: String? = null
+    var bunrId: Long? = null;    var bunrName: String? = null;  var bunrOwner: String? = null
+    var bunrProv: String? = null; var bunrFarmName: String? = null; var bunrFarmNr: String? = null
+
+    reader.beginObject()
+    while (reader.hasNext()) {
+        when (reader.nextName()) {
+            "id"       -> topId    = streamReadLong(reader)
+            "name"     -> topName  = streamReadString(reader)
+            "owner"    -> topOwner = streamReadString(reader)
+            "province" -> topProv  = streamReadString(reader)
+            "farms"    -> readFirstFarm(reader)?.also { topFarmName = it.first; topFarmNr = it.second }
+            "bunr"     -> if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "id"       -> bunrId    = streamReadLong(reader)
+                        "name"     -> bunrName  = streamReadString(reader)
+                        "owner"    -> bunrOwner = streamReadString(reader)
+                        "province" -> bunrProv  = streamReadString(reader)
+                        "farms"    -> readFirstFarm(reader)?.also { bunrFarmName = it.first; bunrFarmNr = it.second }
+                        else       -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            } else reader.skipValue()
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+
+    val id = bunrId ?: topId ?: return null
+    return FarmItem(
+        id         = id,
+        name       = (bunrName ?: topName) ?: "Unnamed",
+        owner      = bunrOwner ?: topOwner,
+        province   = bunrProv  ?: topProv,
+        farmName   = bunrFarmName ?: topFarmName,
+        farmNumber = bunrFarmNr   ?: topFarmNr
+    )
+}
+
+private fun readFirstFarm(reader: JsonReader): Pair<String?, String?>? {
+    if (reader.peek() != JsonToken.BEGIN_ARRAY) { reader.skipValue(); return null }
+    reader.beginArray()
+    var farmName: String? = null; var farmNr: String? = null
+    if (reader.hasNext() && reader.peek() == JsonToken.BEGIN_OBJECT) {
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "farmname" -> farmName = streamReadString(reader)
+                "farmnr"   -> farmNr   = streamReadString(reader)
+                else       -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+    }
+    while (reader.hasNext()) reader.skipValue()
+    reader.endArray()
+    return Pair(farmName, farmNr)
+}
+
+private fun streamReadString(reader: JsonReader): String? = try {
+    when (reader.peek()) {
+        JsonToken.NULL   -> { reader.nextNull(); null }
+        JsonToken.STRING -> reader.nextString().takeIf { it.isNotBlank() }
+        JsonToken.NUMBER -> reader.nextString()
+        else             -> { reader.skipValue(); null }
+    }
+} catch (_: Exception) { null }
+
+private fun streamReadLong(reader: JsonReader): Long? = try {
+    when (reader.peek()) {
+        JsonToken.NULL   -> { reader.nextNull(); null }
+        JsonToken.NUMBER -> reader.nextLong()
+        JsonToken.STRING -> reader.nextString().toLongOrNull()
+        else             -> { reader.skipValue(); null }
+    }
+} catch (_: Exception) { null }

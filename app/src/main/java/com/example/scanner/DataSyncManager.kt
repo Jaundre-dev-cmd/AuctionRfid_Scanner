@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vet.buffalo.scanner.api.authApi
 import vet.buffalo.scanner.api.toUserProfile
@@ -29,10 +30,12 @@ object DataSyncManager {
 
     /**
      * Maximum number of person-farm requests to run concurrently.
-     * Keeps the server from being hit with hundreds of simultaneous requests when
-     * an account has many persons (400+).
+     * Each in-flight request holds an open SSL connection and the JSON response body
+     * in memory until it is fully parsed.  With 400+ persons, running too many at once
+     * exhausts the device heap.  5 keeps peak memory manageable while still being
+     * much faster than fully sequential fetching.
      */
-    private const val FARM_FETCH_CONCURRENCY = 10
+    private const val FARM_FETCH_CONCURRENCY = 5
 
     /**
      * Fire-and-forget: launches a background coroutine in [scope] that fetches and
@@ -101,6 +104,7 @@ object DataSyncManager {
     private suspend fun syncPersonsAndFarms(db: ScanDatabaseHelper) {
         val personsResp = authApi.getUserPersons()
         if (!personsResp.isSuccessful) {
+            personsResp.errorBody()?.close()
             Log.w(TAG, "getUserPersons failed: ${personsResp.code()}")
             return
         }
@@ -121,13 +125,11 @@ object DataSyncManager {
                 chunk.map { person ->
                     async {
                         try {
-                            val farmsResp = authApi.getPersonFarms(person.id)
-                            if (farmsResp.isSuccessful) {
-                                val farms = parseFarms(farmsResp.body())
-                                db.cacheFarmsForPerson(person.id, farms)
-                                Log.d(TAG, "Cached ${farms.size} farms for person ${person.id}")
+                            val count = fetchAndCacheFarmsWithRetry(person.id, db)
+                            if (count != null) {
+                                Log.d(TAG, "Cached $count farms for person ${person.id}")
                             } else {
-                                Log.w(TAG, "getPersonFarms(${person.id}) failed: ${farmsResp.code()}")
+                                Log.w(TAG, "getPersonFarms(${person.id}) failed after retries — skipping")
                             }
                         } catch (e: Exception) {
                             Log.w(TAG, "getPersonFarms(${person.id}) error: ${e.message}")
@@ -136,6 +138,33 @@ object DataSyncManager {
                 }.awaitAll()
             }
         }
+    }
+
+    /**
+     * Fetches farms for [personId] with up to [maxAttempts] attempts.
+     * Retries only on 5xx server errors (not 4xx client errors).
+     * Returns the number of farms cached on success, null if all attempts fail.
+     */
+    private suspend fun fetchAndCacheFarmsWithRetry(
+        personId: Long,
+        db: ScanDatabaseHelper,
+        maxAttempts: Int = 3
+    ): Int? {
+        for (attempt in 1..maxAttempts) {
+            val resp = authApi.getPersonFarms(personId)
+            if (resp.isSuccessful) {
+                val farms = parseFarms(resp.body())
+                db.cacheFarmsForPerson(personId, farms)
+                return farms.size
+            }
+            val code = resp.code()
+            resp.errorBody()?.close()
+            Log.w(TAG, "getPersonFarms($personId) attempt $attempt/$maxAttempts failed: HTTP $code")
+            // Bail immediately on client errors (4xx); only retry on server errors (5xx)
+            if (code < 500 || attempt == maxAttempts) break
+            delay(1_000L * attempt) // 1 s after attempt 1, 2 s after attempt 2
+        }
+        return null
     }
 
     // ── Medicines ─────────────────────────────────────────────────────────────

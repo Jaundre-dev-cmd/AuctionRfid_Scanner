@@ -383,15 +383,20 @@ class MainActivity : ComponentActivity() {
                             val result = OtaUpdateManager.checkForUpdate(context)
                             if (result is UpdateResult.UpdateAvailable) {
                                 updateInfo.value = result
-                                updateDownloading.value = true
-                                OtaUpdateManager.downloadAndInstall(
-                                    context     = context,
-                                    downloadUrl = result.downloadUrl,
-                                    onProgress  = { pct -> updateDownloadProgress.value = pct }
-                                )
-                                // Clear banner once installer is launched (or failed with a Toast).
-                                updateDownloading.value = false
-                                updateInfo.value = null
+                                if (!result.alreadyAttempted) {
+                                    // First detection of this version — auto-download.
+                                    updateDownloading.value = true
+                                    OtaUpdateManager.downloadAndInstall(
+                                        context     = context,
+                                        downloadUrl = result.downloadUrl,
+                                        onProgress  = { pct -> updateDownloadProgress.value = pct }
+                                    )
+                                    // Clear banner once installer is launched (or failed with a Toast).
+                                    updateDownloading.value = false
+                                    updateInfo.value = null
+                                }
+                                // If alreadyAttempted the banner stays visible so the
+                                // user can tap "Retry" — no auto-download (stops the loop).
                             }
                         }
                     }
@@ -574,11 +579,42 @@ class MainActivity : ComponentActivity() {
                                             fontSize = 13.sp
                                         )
                                         Text(
-                                            text = if (downloading) "Downloading… $progress%" else "Preparing download…",
+                                            text = when {
+                                                downloading -> "Downloading… $progress%"
+                                                pendingUpdate.alreadyAttempted -> "Previous install did not complete"
+                                                else -> "Preparing download…"
+                                            },
                                             color = Color(0xFFBBDEFB),
                                             fontSize = 12.sp
                                         )
                                     }           // Column
+
+                                    // Show a Retry button when the previous install attempt
+                                    // failed (alreadyAttempted) and we are not currently
+                                    // downloading — tapping it starts the download manually.
+                                    if (pendingUpdate.alreadyAttempted && !downloading) {
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                mainScope.launch {
+                                                    updateDownloading.value = true
+                                                    OtaUpdateManager.downloadAndInstall(
+                                                        context     = context,
+                                                        downloadUrl = pendingUpdate.downloadUrl,
+                                                        onProgress  = { pct -> updateDownloadProgress.value = pct }
+                                                    )
+                                                    updateDownloading.value = false
+                                                    updateInfo.value = null
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "Retry",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
                                 }               // Row
                             }                   // Surface
                         }                       // if (pendingUpdate != null)
@@ -929,7 +965,7 @@ class MainActivity : ComponentActivity() {
                                     dob = dob,
                                     isPregnant = isPregnant,
                                     markNumber = currentMarkNumber.value,
-                                    markName = currentMarkName.value
+                                    markName = if (groupsActive.value) currentMarkName.value else null
                                 )
                                 scannedTags.add(0, newTag)
                                 syncTagImmediately(newTag)
@@ -1453,7 +1489,9 @@ class MainActivity : ComponentActivity() {
                 val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
                 val sessionPersonId = selectedPersonId.value
                 val sessionBunrId = selectedBunrId.value
-                val tagMark = tag.markName ?: "Mark ${tag.markNumber}"
+                // Only include the group/mark when the Groups function is explicitly active.
+                // When groups are off, send null so the server knows no group was assigned.
+                val tagMark: String? = if (groupsActive.value) (tag.markName ?: "Group ${tag.markNumber}") else null
 
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
@@ -1828,7 +1866,7 @@ class MainActivity : ComponentActivity() {
                 weight = if (weightInActive.value) knownTag.weight else null,
                 visualTagNumber = if (addTagModeActive.value) knownTag.visualTagNumber else null,
                 markNumber = currentMarkNumber.value,
-                markName = currentMarkName.value
+                markName = if (groupsActive.value) currentMarkName.value else null
             )
         } else {
             ScannedTag(
@@ -1837,7 +1875,7 @@ class MainActivity : ComponentActivity() {
                 latitude = lat,
                 longitude = lng,
                 markNumber = currentMarkNumber.value,
-                markName = currentMarkName.value
+                markName = if (groupsActive.value) currentMarkName.value else null
             )
         }
 
