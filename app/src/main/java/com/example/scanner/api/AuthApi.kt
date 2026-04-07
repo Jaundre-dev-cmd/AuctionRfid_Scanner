@@ -142,6 +142,7 @@ data class VaccineEntry(
 data class TagJsonData(
     @SerializedName("visual_tag_number") val visualTagNumber: String? = null,
     @SerializedName("sex")               val sex: String? = null,
+    @SerializedName("pregnant")          val pregnant: String? = null,
     @SerializedName("date_of_birth")     val dateOfBirth: String? = null,
     @SerializedName("measurements")      val measurements: List<MeasurementEntry>? = null,
     @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null,
@@ -170,7 +171,8 @@ data class BulkScanTag(
      */
     @SerializedName("json")                     val json: String? = null,
     @SerializedName("person_id")               val personId: Long? = null,
-    @SerializedName("bunr_id")                  val bunrId: Long? = null
+    @SerializedName("bunr_id")                  val bunrId: Long? = null,
+    @SerializedName("mark")                     val mark: String? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */
@@ -266,9 +268,6 @@ interface AuthApi {
     // into memory as a JsonObject before parsing.
     @GET("persons/get-user-persons")
     suspend fun getUserPersons(): Response<ResponseBody>
-
-    @GET("farms/get-person-farms")
-    suspend fun getPersonFarms(@Query("personId") personId: Long): Response<ResponseBody>
 
     @POST("qr-auth/initiate")
     suspend fun qrAuthInitiate(): Response<QrAuthInitiateResponse>

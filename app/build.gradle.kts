@@ -28,12 +28,12 @@ android {
         applicationId = "vet.buffalo.scanner"
         minSdk = 22
         targetSdk = 36
-        versionCode = 165
-        versionName = "1.1.60"
+        versionCode = 171
+        versionName = "1.2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Force 32-bit mode so libserial_port.so (armeabi-v7a only) is found on 64-bit devices.
+        // Force 32-bit mode so libsal_port.so (armeabi-v7a only) is found on 64-bit devices.
         // Android runs the app in 32-bit compatibility mode when the APK contains no arm64 libs.
         ndk {
             abiFilters += "armeabi-v7a"

@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +50,16 @@ data class FarmItem(
     val farmNumber: String?
 )
 
+/**
+ * Combined result from [parsePersons]: persons list + a map of personId → farms.
+ * Both datasets are extracted from the single GET /persons/get-user-persons response
+ * so no separate farm API calls are needed.
+ */
+data class PersonsWithFarms(
+    val persons: List<PersonItem>,
+    val farmsByPersonId: Map<Long, List<FarmItem>>
+)
+
 @Composable
 fun MyPersonsScreen() {
     val context = LocalContext.current
@@ -63,29 +72,30 @@ fun MyPersonsScreen() {
 
     var selectedPerson by remember { mutableStateOf<PersonItem?>(null) }
     var farms by remember { mutableStateOf<List<FarmItem>>(emptyList()) }
-    var farmsLoading by remember { mutableStateOf(false) }
-    var farmsError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    var allFarmsMap by remember { mutableStateOf<Map<Long, List<FarmItem>>>(emptyMap()) }
 
     LaunchedEffect(Unit) {
-        val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
-        if (cached.isNotEmpty()) {
-            persons = cached
-            loading = false
-        } else {
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    vet.buffalo.scanner.api.authApi.getUserPersons()
+        withContext(Dispatchers.IO) {
+            val cachedPersons = scanDb.getCachedPersons()
+            if (cachedPersons.isNotEmpty()) {
+                val farmsMap = scanDb.getAllCachedFarms()
+                persons = cachedPersons
+                allFarmsMap = farmsMap
+            } else {
+                try {
+                    val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
+                    if (resp.isSuccessful) {
+                        val result = parsePersons(resp.body())
+                        scanDb.cachePersons(result.persons)
+                        scanDb.cacheAllFarms(result.farmsByPersonId)
+                        persons = result.persons
+                        allFarmsMap = result.farmsByPersonId
+                    } else {
+                        errorMsg = "Failed to load (${resp.code()})"
+                    }
+                } catch (e: Exception) {
+                    errorMsg = e.message ?: "Network error"
                 }
-                if (resp.isSuccessful) {
-                    val apiPersons = parsePersons(resp.body())
-                    persons = apiPersons
-                    withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
-                } else {
-                    errorMsg = "Failed to load (${resp.code()})"
-                }
-            } catch (e: Exception) {
-                errorMsg = e.message ?: "Network error"
             }
             loading = false
         }
@@ -93,53 +103,8 @@ fun MyPersonsScreen() {
 
     fun loadFarms(person: PersonItem) {
         selectedPerson = person
-        farms = emptyList()
-        farmsError = null
-        // Set loading=true BEFORE the coroutine launches so the spinner appears
-        // immediately instead of briefly showing "No farms found".
-        farmsLoading = true
-        scope.launch {
-            // Serve from cache if available
-            val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
-            if (cached.isNotEmpty()) {
-                farms = cached
-                farmsLoading = false
-                return@launch
-            }
-
-            // Live fetch with up to 3 attempts — retries only on 5xx server errors.
-            // Parsing runs on the IO dispatcher because it streams the ResponseBody.
-            try {
-                var apiFarms: List<FarmItem>? = null
-                var lastCode = 0
-                for (attempt in 1..3) {
-                    val (parsed, code) = withContext(Dispatchers.IO) {
-                        val resp = vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
-                        if (resp.isSuccessful) {
-                            Pair(parseFarms(resp.body()), 0)
-                        } else {
-                            val c = resp.code()
-                            resp.errorBody()?.close()
-                            Pair(null, c)
-                        }
-                    }
-                    if (parsed != null) { apiFarms = parsed; break }
-                    lastCode = code
-                    // Do not retry on 4xx client errors (auth, not-found, etc.)
-                    if (code < 500 || attempt == 3) break
-                    delay(500L * attempt) // 500 ms, then 1 000 ms
-                }
-                if (apiFarms != null) {
-                    farms = apiFarms
-                    withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
-                } else {
-                    farmsError = "Failed to load farms ($lastCode)"
-                }
-            } catch (e: Exception) {
-                farmsError = e.message ?: "Network error"
-            }
-            farmsLoading = false
-        }
+        // Instant map lookup — no DB query, no network call
+        farms = allFarmsMap[person.id] ?: emptyList()
     }
 
     // ── Full-page farms overlay ──────────────────────────────────────────────
@@ -147,10 +112,9 @@ fun MyPersonsScreen() {
         FarmsPage(
             person = selectedPerson!!,
             farms = farms,
-            farmsLoading = farmsLoading,
-            farmsError = farmsError,
-            onBack = { selectedPerson = null },
-            onRetry = { selectedPerson?.let { loadFarms(it) } }
+            farmsLoading = false,
+            farmsError = null,
+            onBack = { selectedPerson = null }
         )
         return
     }
@@ -239,8 +203,7 @@ private fun FarmsPage(
     farms: List<FarmItem>,
     farmsLoading: Boolean,
     farmsError: String?,
-    onBack: () -> Unit,
-    onRetry: () -> Unit = {}
+    onBack: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -284,23 +247,7 @@ private fun FarmsPage(
             }
             farmsError != null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            farmsError,
-                            color = Color(0xFFD32F2F),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Button(
-                            onClick = onRetry,
-                            colors = ButtonDefaults.buttonColors(containerColor = Primary)
-                        ) {
-                            Text("Retry", color = Color.White)
-                        }
-                    }
+                    Text(farmsError, color = Color(0xFFD32F2F), fontSize = 14.sp)
                 }
             }
             farms.isEmpty() -> {
@@ -499,40 +446,50 @@ private fun PersonCard(person: PersonItem, onClick: () -> Unit = {}) {
 // proportional to the number of results returned, NOT the size of the JSON —
 // critical for responses with 400+ persons / farms.
 //
-// Supported response shapes (all three parsers handle all three):
+// Supported response shapes:
 //   • { "data": [ … ] }            — flat array under "data"
 //   • { "data": { "data": [ … ] } } — paginated wrapper
 //   • [ … ]                         — bare root array
 
-internal fun parsePersons(body: ResponseBody?): List<PersonItem> {
-    if (body == null) return emptyList()
-    val results = mutableListOf<PersonItem>()
-    val reader = JsonReader(body.charStream())
+/**
+ * Parses the GET /persons/get-user-persons response and returns both persons
+ * and their farms extracted from the embedded bunrs[] array.
+ * Uses streaming JsonReader so the entire response is never held in RAM at once.
+ */
+internal fun parsePersons(body: ResponseBody?): PersonsWithFarms {
+    if (body == null) return PersonsWithFarms(emptyList(), emptyMap())
+    val persons  = mutableListOf<PersonItem>()
+    val farmsMap = mutableMapOf<Long, MutableList<FarmItem>>()
+    val reader   = JsonReader(body.charStream())
     reader.isLenient = true
     try {
-        parsePersonsRoot(reader, results)
+        parsePersonsRoot(reader, persons, farmsMap)
     } catch (e: Exception) {
         android.util.Log.w("ParsePersons", "Streaming parse error: ${e.message}")
     } finally {
         runCatching { reader.close() }
     }
-    return results
+    return PersonsWithFarms(persons, farmsMap)
 }
 
-private fun parsePersonsRoot(reader: JsonReader, out: MutableList<PersonItem>) {
+private fun parsePersonsRoot(
+    reader: JsonReader,
+    out: MutableList<PersonItem>,
+    farmsOut: MutableMap<Long, MutableList<FarmItem>>
+) {
     when (reader.peek()) {
-        JsonToken.BEGIN_ARRAY  -> readPersonArray(reader, out)
+        JsonToken.BEGIN_ARRAY  -> readPersonArray(reader, out, farmsOut)
         JsonToken.BEGIN_OBJECT -> {
             reader.beginObject()
             while (reader.hasNext()) {
                 when (reader.nextName()) {
                     "data" -> when (reader.peek()) {
-                        JsonToken.BEGIN_ARRAY  -> readPersonArray(reader, out)
+                        JsonToken.BEGIN_ARRAY  -> readPersonArray(reader, out, farmsOut)
                         JsonToken.BEGIN_OBJECT -> {
                             reader.beginObject()
                             while (reader.hasNext()) {
                                 if (reader.nextName() == "data" && reader.peek() == JsonToken.BEGIN_ARRAY)
-                                    readPersonArray(reader, out)
+                                    readPersonArray(reader, out, farmsOut)
                                 else reader.skipValue()
                             }
                             reader.endObject()
@@ -548,35 +505,116 @@ private fun parsePersonsRoot(reader: JsonReader, out: MutableList<PersonItem>) {
     }
 }
 
-private fun readPersonArray(reader: JsonReader, out: MutableList<PersonItem>) {
+private fun readPersonArray(
+    reader: JsonReader,
+    out: MutableList<PersonItem>,
+    farmsOut: MutableMap<Long, MutableList<FarmItem>>
+) {
     reader.beginArray()
     while (reader.hasNext()) {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue }
         reader.beginObject()
-        var id: Long? = null
+        var id: Long?        = null
         var fullName: String? = null
         var firstName: String? = null
         var nameField: String? = null
-        var email: String? = null
-        var phone: String? = null
-        var role: String? = null
+        var email: String?   = null
+        var phone: String?   = null
+        var role: String?    = null
+        val bunrFarms        = mutableListOf<FarmItem>()
         while (reader.hasNext()) {
             when (reader.nextName()) {
-                "id"                            -> id        = streamReadLong(reader)
-                "full_name"                     -> fullName  = streamReadString(reader)
-                "name"                          -> nameField = streamReadString(reader)
-                "first_name"                    -> firstName = streamReadString(reader)
-                "email"                         -> email     = streamReadString(reader)
+                "id"                              -> id        = streamReadLong(reader)
+                "full_name"                       -> fullName  = streamReadString(reader)
+                "name"                            -> nameField = streamReadString(reader)
+                "first_name"                      -> firstName = streamReadString(reader)
+                "email"                           -> email     = streamReadString(reader)
                 "phone", "phone_number", "mobile" ->
                     if (phone == null) phone = streamReadString(reader) else reader.skipValue()
-                "role", "position", "type"      ->
+                "role", "position", "type"        ->
                     if (role == null) role = streamReadString(reader) else reader.skipValue()
-                else -> reader.skipValue()
+                // Extract phone from cell_phones array (first entry wins)
+                "cell_phones"                     -> {
+                    if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                        reader.beginArray()
+                        var gotPhone = false
+                        while (reader.hasNext()) {
+                            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                                reader.beginObject()
+                                while (reader.hasNext()) {
+                                    if (reader.nextName() == "number" && !gotPhone) {
+                                        phone = streamReadString(reader)
+                                        gotPhone = phone != null
+                                    } else reader.skipValue()
+                                }
+                                reader.endObject()
+                            } else reader.skipValue()
+                        }
+                        reader.endArray()
+                    } else reader.skipValue()
+                }
+                // Extract farms from bunrs[] — each bunr IS a farm (bunr_id = farm id)
+                "bunrs"                           -> readBunrsArray(reader, bunrFarms)
+                else                              -> reader.skipValue()
             }
         }
         reader.endObject()
         val name = (fullName ?: nameField ?: firstName)?.takeIf { it.isNotBlank() } ?: "Unknown"
-        if (id != null) out.add(PersonItem(id = id, name = name, email = email, phone = phone, role = role))
+        if (id != null) {
+            out.add(PersonItem(id = id, name = name, email = email, phone = phone, role = role))
+            if (bunrFarms.isNotEmpty()) farmsOut[id] = bunrFarms
+        }
+    }
+    reader.endArray()
+}
+
+/**
+ * Reads the bunrs[] array from a person object.
+ * Each bunr entry maps directly to a [FarmItem]:
+ *   bunr.id         → FarmItem.id       (this is the bunr_id sent in scan payloads)
+ *   bunr.name       → FarmItem.name
+ *   bunr.owner      → FarmItem.owner
+ *   bunr.province   → FarmItem.province
+ *   bunr.farms[0].farmname → FarmItem.farmName
+ *   bunr.farms[0].farmnr   → FarmItem.farmNumber
+ */
+private fun readBunrsArray(reader: JsonReader, out: MutableList<FarmItem>) {
+    if (reader.peek() != JsonToken.BEGIN_ARRAY) { reader.skipValue(); return }
+    reader.beginArray()
+    while (reader.hasNext()) {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue }
+        reader.beginObject()
+        var bunrId: Long?    = null
+        var bunrName: String? = null
+        var owner: String?   = null
+        var province: String? = null
+        var farmName: String? = null
+        var farmNr: String?  = null
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "id"       -> bunrId   = streamReadLong(reader)
+                "name"     -> bunrName = streamReadString(reader)
+                "owner"    -> owner    = streamReadString(reader)
+                "province" -> province = streamReadString(reader)
+                // nested farms[] array carries farmname and farmnr
+                "farms"    -> readFirstFarm(reader)?.also { farmName = it.first; farmNr = it.second }
+                // skip person, features, geojson, uuid, etc. — not needed
+                else       -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        if (bunrId != null) {
+            out.add(
+                FarmItem(
+                    id         = bunrId,
+                    name       = bunrName ?: "Unnamed",
+                    owner      = owner,
+                    province   = province,
+                    farmName   = farmName,
+                    farmNumber = farmNr
+                )
+            )
+        }
     }
     reader.endArray()
 }
@@ -635,8 +673,6 @@ private fun readFarmArray(reader: JsonReader, out: MutableList<FarmItem>) {
 }
 
 private fun readFarmEntry(reader: JsonReader): FarmItem? {
-    // Collect both top-level fields and optional "bunr"-wrapped fields.
-    // When a "bunr" object is present, its values take priority.
     var topId: Long? = null;     var topName: String? = null;   var topOwner: String? = null
     var topProv: String? = null; var topFarmName: String? = null; var topFarmNr: String? = null
     var bunrId: Long? = null;    var bunrName: String? = null;  var bunrOwner: String? = null

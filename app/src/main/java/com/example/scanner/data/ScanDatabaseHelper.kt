@@ -1174,6 +1174,36 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
+    /**
+     * Writes ALL farms for ALL persons in a single SQLite transaction.
+     * Far more efficient than calling [cacheFarmsForPerson] in a loop (1 fsync vs N fsyncs).
+     */
+    fun cacheAllFarms(farmsByPersonId: Map<Long, List<vet.buffalo.scanner.screens.FarmItem>>) {
+        if (farmsByPersonId.isEmpty()) return
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete(TABLE_FARMS, null, null)
+            val now = System.currentTimeMillis()
+            for ((personId, farms) in farmsByPersonId) {
+                for (f in farms) {
+                    writableDatabase.insertWithOnConflict(TABLE_FARMS, null, ContentValues().apply {
+                        put("id", f.id)
+                        put("person_id", personId)
+                        put("name", f.name)
+                        if (f.owner != null) put("owner", f.owner) else putNull("owner")
+                        if (f.province != null) put("province", f.province) else putNull("province")
+                        if (f.farmName != null) put("farm_name", f.farmName) else putNull("farm_name")
+                        if (f.farmNumber != null) put("farm_number", f.farmNumber) else putNull("farm_number")
+                        put("cached_at", now)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
     fun getCachedFarmsForPerson(personId: Long): List<vet.buffalo.scanner.screens.FarmItem> {
         val result = mutableListOf<vet.buffalo.scanner.screens.FarmItem>()
         readableDatabase.rawQuery(
@@ -1197,6 +1227,40 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx)
                     )
                 )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Loads ALL farms grouped by person_id in a single SQL query.
+     * Returns a map of personId → list of FarmItem, far more efficient than
+     * calling [getCachedFarmsForPerson] in a loop (1 query vs N queries).
+     */
+    fun getAllCachedFarms(): Map<Long, List<vet.buffalo.scanner.screens.FarmItem>> {
+        val result = mutableMapOf<Long, MutableList<vet.buffalo.scanner.screens.FarmItem>>()
+        readableDatabase.rawQuery(
+            "SELECT id, person_id, name, owner, province, farm_name, farm_number FROM $TABLE_FARMS ORDER BY name ASC",
+            null
+        ).use { cursor ->
+            val idIdx      = cursor.getColumnIndexOrThrow("id")
+            val pidIdx     = cursor.getColumnIndexOrThrow("person_id")
+            val nameIdx    = cursor.getColumnIndexOrThrow("name")
+            val ownerIdx   = cursor.getColumnIndexOrThrow("owner")
+            val provIdx    = cursor.getColumnIndexOrThrow("province")
+            val fnameIdx   = cursor.getColumnIndexOrThrow("farm_name")
+            val fnumIdx    = cursor.getColumnIndexOrThrow("farm_number")
+            while (cursor.moveToNext()) {
+                val personId = cursor.getLong(pidIdx)
+                val farm = vet.buffalo.scanner.screens.FarmItem(
+                    id         = cursor.getLong(idIdx),
+                    name       = cursor.getString(nameIdx),
+                    owner      = if (cursor.isNull(ownerIdx)) null else cursor.getString(ownerIdx),
+                    province   = if (cursor.isNull(provIdx)) null else cursor.getString(provIdx),
+                    farmName   = if (cursor.isNull(fnameIdx)) null else cursor.getString(fnameIdx),
+                    farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx)
+                )
+                result.getOrPut(personId) { mutableListOf() }.add(farm)
             }
         }
         return result

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,65 +60,50 @@ fun FarmSelectionScreen(
     var farmsLoading by remember { mutableStateOf(false) }
     var farmsError by remember { mutableStateOf<String?>(null) }
 
+    // In-memory map: personId → farms.  Populated once on screen open so that
+    // tapping a person is an instant map lookup — no DB query, no network call.
+    var allFarmsMap by remember { mutableStateOf<Map<Long, List<FarmItem>>>(emptyMap()) }
+
     val scope = rememberCoroutineScope()
 
-    // Load persons from local cache (DataSyncManager keeps it fresh at login/startup).
-    // Fall back to a live API call only if the cache is completely empty.
+    // Load persons + ALL farms in one shot.
+    // 1) Try SQLite cache (populated by DataSyncManager at login).
+    // 2) If cache is empty, hit the bulk API once and seed everything.
     LaunchedEffect(Unit) {
-        val cached = withContext(Dispatchers.IO) { scanDb.getCachedPersons() }
-        if (cached.isNotEmpty()) {
-            persons = cached
-            personsLoading = false
-        } else {
-            // First-ever launch or cache was cleared — fetch directly
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    vet.buffalo.scanner.api.authApi.getUserPersons()
+        withContext(Dispatchers.IO) {
+            val cachedPersons = scanDb.getCachedPersons()
+            if (cachedPersons.isNotEmpty()) {
+                val farmsMap = scanDb.getAllCachedFarms()
+                persons = cachedPersons
+                allFarmsMap = farmsMap
+                personsLoading = false
+            } else {
+                // Cache empty — fetch from API and seed the cache
+                try {
+                    val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
+                    if (resp.isSuccessful) {
+                        val result = parsePersons(resp.body())
+                        scanDb.cachePersons(result.persons)
+                        scanDb.cacheAllFarms(result.farmsByPersonId)
+                        persons = result.persons
+                        allFarmsMap = result.farmsByPersonId
+                    } else {
+                        personsError = "Failed to load persons (${resp.code()})"
+                    }
+                } catch (e: Exception) {
+                    personsError = e.message ?: "Network error"
                 }
-                if (resp.isSuccessful) {
-                    val apiPersons = parsePersons(resp.body())
-                    persons = apiPersons
-                    withContext(Dispatchers.IO) { scanDb.cachePersons(apiPersons) }
-                } else {
-                    personsError = "Failed to load persons (${resp.code()})"
-                }
-            } catch (e: Exception) {
-                personsError = e.message ?: "Network error"
+                personsLoading = false
             }
-            personsLoading = false
         }
     }
 
     fun loadFarmsFor(person: PersonItem) {
         selectedPerson = person
-        farms = emptyList()
         farmsError = null
         step = 2
-        scope.launch {
-            val cached = withContext(Dispatchers.IO) { scanDb.getCachedFarmsForPerson(person.id) }
-            if (cached.isNotEmpty()) {
-                farms = cached
-                farmsLoading = false
-            } else {
-                // Cache miss — fetch directly (DataSyncManager may still be running)
-                farmsLoading = true
-                try {
-                    val resp = withContext(Dispatchers.IO) {
-                        vet.buffalo.scanner.api.authApi.getPersonFarms(person.id)
-                    }
-                    if (resp.isSuccessful) {
-                        val apiFarms = parseFarms(resp.body())
-                        farms = apiFarms
-                        withContext(Dispatchers.IO) { scanDb.cacheFarmsForPerson(person.id, apiFarms) }
-                    } else {
-                        farmsError = "Failed to load farms (${resp.code()})"
-                    }
-                } catch (e: Exception) {
-                    farmsError = e.message ?: "Network error"
-                }
-                farmsLoading = false
-            }
-        }
+        // Instant — everything is already in memory
+        farms = allFarmsMap[person.id] ?: emptyList()
     }
 
     val filteredPersons = if (searchQuery.isBlank()) persons else persons.filter {

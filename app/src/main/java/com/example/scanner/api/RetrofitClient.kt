@@ -2,6 +2,7 @@ package vet.buffalo.scanner.api
 
 import android.util.Log
 import com.google.gson.GsonBuilder
+import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -70,6 +71,11 @@ private fun createUnsafeOkHttpClient(): OkHttpClient {
         .writeTimeout(30, TimeUnit.SECONDS)
         .sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
         .hostnameVerifier { _, _ -> true }
+        // Limit idle connections kept alive in the pool.
+        // Default is 5 connections × 5 min keep-alive; each idle socket holds
+        // ~64 KB of read buffer.  3 connections / 30 s is more than enough for
+        // the API calls this app makes and reduces background memory pressure.
+        .connectionPool(ConnectionPool(3, 30, TimeUnit.SECONDS))
         .build()
 }
 

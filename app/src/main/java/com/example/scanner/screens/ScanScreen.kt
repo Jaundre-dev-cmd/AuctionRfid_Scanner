@@ -304,7 +304,6 @@ fun ScanScreen(
                 NumberedTagRow(
                     index = index + 1,
                     tag = tag,
-                    selectedVaccine = selectedVaccine,
                     onDelete = { onDeleteTag(tag.id) },
                     onEdit = { onEditTag(tag) }
                 )
@@ -499,7 +498,6 @@ private fun formatLocation(lat: Double?, lng: Double?): String? {
 private fun NumberedTagRow(
     index: Int,
     tag: ScannedTag,
-    selectedVaccine: String = "",
     onDelete: () -> Unit = {},
     onEdit: () -> Unit = {}
 ) {
@@ -604,7 +602,7 @@ private fun NumberedTagRow(
             }
 
             // ── Row 2: sex + vaccine + weight + DOB pills ────────────────
-            val hasVaccine = selectedVaccine.isNotBlank()
+            val hasVaccine = tag.vaccineName != null
             val hasWeight = tag.weight != null
             val hasSex = tag.sex != null
             if (hasSex || hasVaccine || hasWeight) {

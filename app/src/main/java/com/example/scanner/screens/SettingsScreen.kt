@@ -62,6 +62,7 @@ fun SettingsScreen(
 
     var expanded         by remember { mutableStateOf(false) }
     var showRegisterPage by remember { mutableStateOf(false) }
+    var showFullIdDialog by remember { mutableStateOf(false) }
 
     // ── Device registration page overlay ─────────────────────────────────────
     if (showRegisterPage) {
@@ -84,42 +85,6 @@ fun SettingsScreen(
             .padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // ── Scan feedback card ────────────────────────────────────────────────
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            shape = RoundedCornerShape(12.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Icon(
-                    Icons.Default.Vibration,
-                    contentDescription = null,
-                    tint = Primary,
-                    modifier = Modifier.size(28.dp)
-                )
-                Column {
-                    Text(
-                        "Scan Feedback",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    Text(
-                        "Vibration on every successful scan",
-                        fontSize = 13.sp,
-                        color = TextSecondary
-                    )
-                }
-            }
-        }
-
         // ── Device info card (collapsible) ────────────────────────────────────
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -183,15 +148,35 @@ fun SettingsScreen(
                             DeviceInfoRow("Android",     androidVersion)
                             DeviceInfoRow("App Version", appVersion)
                             DeviceInfoRow(
-                                "ID (sent to server)",
-                                if (fingerprintB64.length > 20) fingerprintB64.take(20) + "…"
-                                else fingerprintB64
+                                label = "ID (sent to server)",
+                                value = if (fingerprintB64.length > 20) fingerprintB64.take(20) + "…" else fingerprintB64,
+                                onClick = { showFullIdDialog = true }
                             )
                             DeviceInfoRow(
                                 "Hash",
                                 if (fingerprintHash.length > 16) fingerprintHash.take(16) + "…"
                                 else fingerprintHash
                             )
+
+                            if (showFullIdDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showFullIdDialog = false },
+                                    title = { Text("Device ID", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                                    text = {
+                                        Text(
+                                            text = fingerprintB64,
+                                            fontSize = 13.sp,
+                                            color = TextPrimary,
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { showFullIdDialog = false }) {
+                                            Text("Close")
+                                        }
+                                    }
+                                )
+                            }
 
                             Spacer(modifier = Modifier.height(4.dp))
 
@@ -444,9 +429,11 @@ private fun DeviceRegistrationPage(
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
 @Composable
-private fun DeviceInfoRow(label: String, value: String) {
+private fun DeviceInfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -455,7 +442,7 @@ private fun DeviceInfoRow(label: String, value: String) {
             value,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
-            color = TextPrimary,
+            color = if (onClick != null) Primary else TextPrimary,
             modifier = Modifier.weight(0.6f),
             textAlign = TextAlign.End
         )

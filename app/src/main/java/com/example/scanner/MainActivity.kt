@@ -146,7 +146,9 @@ data class ScannedTag(
     /** The mark (group) number this tag was scanned under. */
     val markNumber: Int = 1,
     /** The display name of the mark at time of scan. */
-    val markName: String? = null
+    val markName: String? = null,
+    /** The vaccine/medicine name active at scan time — null if Vaccinate was not selected. */
+    val vaccineName: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -222,6 +224,8 @@ class MainActivity : ComponentActivity() {
     /** True when Groups mode is active — shows the group navigation bar on the scan screen. */
     private val groupsActive = mutableStateOf(false)
 
+    /** True only when the Vaccinate function is active in the current scanning session. */
+    private val vaccinateActive = mutableStateOf(false)
     /** The currently selected vaccine name (class-level so syncTagImmediately can read it). */
     private val selectedVaccine = mutableStateOf("")
     /** The currently selected medicine id (class-level so syncTagImmediately can read it). */
@@ -364,6 +368,7 @@ class MainActivity : ComponentActivity() {
                     addTagModeActive.value = AppSection.ADD_TAG in activeFunctions && inScanScreen
                     dobActive.value = AppSection.DOB in activeFunctions && inScanScreen
                     groupsActive.value = AppSection.GROUPS in activeFunctions && inScanScreen
+                    vaccinateActive.value = AppSection.VACCINATION in activeFunctions && inScanScreen
                 }
                 // Declared here so they're accessible from both the ScanScreen call and the dialogs below
                 var showManualAddDialog by remember { mutableStateOf(false) }
@@ -383,20 +388,15 @@ class MainActivity : ComponentActivity() {
                             val result = OtaUpdateManager.checkForUpdate(context)
                             if (result is UpdateResult.UpdateAvailable) {
                                 updateInfo.value = result
-                                if (!result.alreadyAttempted) {
-                                    // First detection of this version — auto-download.
-                                    updateDownloading.value = true
-                                    OtaUpdateManager.downloadAndInstall(
-                                        context     = context,
-                                        downloadUrl = result.downloadUrl,
-                                        onProgress  = { pct -> updateDownloadProgress.value = pct }
-                                    )
-                                    // Clear banner once installer is launched (or failed with a Toast).
-                                    updateDownloading.value = false
-                                    updateInfo.value = null
-                                }
-                                // If alreadyAttempted the banner stays visible so the
-                                // user can tap "Retry" — no auto-download (stops the loop).
+                                updateDownloading.value = true
+                                OtaUpdateManager.downloadAndInstall(
+                                    context     = context,
+                                    downloadUrl = result.downloadUrl,
+                                    onProgress  = { pct -> updateDownloadProgress.value = pct }
+                                )
+                                // Clear banner once installer is launched (or failed with a Toast).
+                                updateDownloading.value = false
+                                updateInfo.value = null
                             }
                         }
                     }
@@ -579,42 +579,11 @@ class MainActivity : ComponentActivity() {
                                             fontSize = 13.sp
                                         )
                                         Text(
-                                            text = when {
-                                                downloading -> "Downloading… $progress%"
-                                                pendingUpdate.alreadyAttempted -> "Previous install did not complete"
-                                                else -> "Preparing download…"
-                                            },
+                                            text = if (downloading) "Downloading… $progress%" else "Preparing download…",
                                             color = Color(0xFFBBDEFB),
                                             fontSize = 12.sp
                                         )
                                     }           // Column
-
-                                    // Show a Retry button when the previous install attempt
-                                    // failed (alreadyAttempted) and we are not currently
-                                    // downloading — tapping it starts the download manually.
-                                    if (pendingUpdate.alreadyAttempted && !downloading) {
-                                        androidx.compose.material3.TextButton(
-                                            onClick = {
-                                                mainScope.launch {
-                                                    updateDownloading.value = true
-                                                    OtaUpdateManager.downloadAndInstall(
-                                                        context     = context,
-                                                        downloadUrl = pendingUpdate.downloadUrl,
-                                                        onProgress  = { pct -> updateDownloadProgress.value = pct }
-                                                    )
-                                                    updateDownloading.value = false
-                                                    updateInfo.value = null
-                                                }
-                                            }
-                                        ) {
-                                            Text(
-                                                text = "Retry",
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                    }
                                 }               // Row
                             }                   // Surface
                         }                       // if (pendingUpdate != null)
@@ -657,6 +626,15 @@ class MainActivity : ComponentActivity() {
                                     onStart = { functions ->
                                         pendingFunctions = functions
                                         addingFunctionToSession = false
+                                        // Clear stale vaccine state when starting a new session
+                                        // that doesn't include Vaccinate
+                                        if (AppSection.VACCINATION !in functions) {
+                                            selectedVaccine.value = ""
+                                            selectedMedicines.value = emptyList()
+                                            selectedMedicineTypeId.value = 0L
+                                            selectedMedicineTypeName.value = ""
+                                        }
+                                        activeSessionId.value = null
                                         selectedSection = AppSection.FARM_SELECTION
                                     },
                                     onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
@@ -722,7 +700,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 AppSection.VACCINATION -> ScanScreen(
-                                    selectedVaccine = selectedVaccine.value,
+                                    selectedVaccine = if (AppSection.VACCINATION in activeFunctions) selectedVaccine.value else "",
                                     activeModes = activeFunctions
                                         .filter { it != AppSection.VACCINATION }
                                         .mapNotNull { section ->
@@ -954,6 +932,7 @@ class MainActivity : ComponentActivity() {
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()
+                                val groupsOn = AppSection.GROUPS in activeFunctions
                                 val newTag = ScannedTag(
                                     id = newId,
                                     tagId = tagId,
@@ -964,8 +943,9 @@ class MainActivity : ComponentActivity() {
                                     sex = sex,
                                     dob = dob,
                                     isPregnant = isPregnant,
-                                    markNumber = currentMarkNumber.value,
-                                    markName = if (groupsActive.value) currentMarkName.value else null
+                                    markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                                    markName = if (groupsOn) currentMarkName.value else null,
+                                    vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
                                 )
                                 scannedTags.add(0, newTag)
                                 syncTagImmediately(newTag)
@@ -1450,11 +1430,12 @@ class MainActivity : ComponentActivity() {
             try {
                 val (fingerprint, fingerprintHash) = DeviceFingerprint.get(this@MainActivity)
                 val userId = vet.buffalo.scanner.auth.SessionManager(this@MainActivity).getProfile()?.id
+                val deviceTz = java.util.TimeZone.getDefault()
                 val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    timeZone = deviceTz
                 }
                 val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    timeZone = deviceTz
                 }
                 val scannedAtStr = isoFmt.format(java.util.Date(tag.timestamp))
 
@@ -1468,13 +1449,17 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                val firstMedicineId = selectedMedicines.value.firstOrNull()?.id
+                // Only include vaccine/medicine data when the Vaccinate function is active
+                val isVaccinateOn = vaccinateActive.value
+                val activeMedicines = if (isVaccinateOn) selectedMedicines.value else emptyList()
+
+                val firstMedicineId = activeMedicines.firstOrNull()?.id
                 val packageUuidB64: String? = firstMedicineId?.let {
                     android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
                 }
 
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
-                    selectedMedicines.value.takeIf { it.isNotEmpty() }?.map { medicine ->
+                    activeMedicines.takeIf { it.isNotEmpty() }?.map { medicine ->
                         vet.buffalo.scanner.api.VaccineEntry(
                             medicineId             = medicine.id,
                             medicineName           = medicine.name,
@@ -1489,13 +1474,14 @@ class MainActivity : ComponentActivity() {
                 val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
                 val sessionPersonId = selectedPersonId.value
                 val sessionBunrId = selectedBunrId.value
-                // Only include the group/mark when the Groups function is explicitly active.
-                // When groups are off, send null so the server knows no group was assigned.
-                val tagMark: String? = if (groupsActive.value) (tag.markName ?: "Group ${tag.markNumber}") else null
+                // Only send a group/mark when the Groups function is active for this session.
+                val tagMark: String? = if (groupsActive.value) {
+                    tag.markName?.ifBlank { null } ?: "Group ${tag.markNumber}"
+                } else null
 
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || sessionPersonId != null || sessionBunrId != null || groupsActive.value) {
+                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || groupsActive.value) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
@@ -1503,6 +1489,7 @@ class MainActivity : ComponentActivity() {
                                 vet.buffalo.scanner.api.TagJsonData(
                                     visualTagNumber = visualTagNumber,
                                     sex             = tag.sex,
+                                    pregnant        = when (tag.isPregnant) { true -> "Yes"; false -> "No"; else -> null },
                                     dateOfBirth     = tag.dob,
                                     measurements    = measurements,
                                     vaccines        = vaccines,
@@ -1526,7 +1513,8 @@ class MainActivity : ComponentActivity() {
                     medicinePackageUuidB64   = packageUuidB64,
                     json                     = tagJsonString,
                     personId                 = sessionPersonId,
-                    bunrId                   = sessionBunrId
+                    bunrId                   = sessionBunrId,
+                    mark                     = tagMark
                 )
 
                 // Build payload before DB write — this way it is ALWAYS stored alongside the scan
@@ -1542,7 +1530,7 @@ class MainActivity : ComponentActivity() {
                         val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
                             .format(java.util.Date())
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            scanDb.createSession(name, vaccineName = selectedVaccine.value.ifBlank { null })
+                            scanDb.createSession(name, vaccineName = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null)
                         }.also { activeSessionId.value = it }
                     }
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1552,7 +1540,7 @@ class MainActivity : ComponentActivity() {
                             scanDb.insertScan(
                                 sessionId     = sessId,
                                 scan          = tag,
-                                vaccineName   = selectedVaccine.value.ifBlank { null },
+                                vaccineName   = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
                                 cachedPayload = cachedPayload,
                                 markNumber    = tag.markNumber
                             )
@@ -1853,6 +1841,9 @@ class MainActivity : ComponentActivity() {
             }
         } else null
 
+        // groupsActive is kept in sync from setContent (GROUPS in session + on scan screen).
+        val groupsOn = groupsActive.value
+        val tagVaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
         val newTag = if (knownTag != null) {
             Log.d(TAG_LOCATION, "addTag: tag=$t found in master registry — pre-filling previous data and syncing immediately")
             // Only carry weight / visual tag into the new scan when the matching capture mode
@@ -1865,8 +1856,9 @@ class MainActivity : ComponentActivity() {
                 longitude = lng,
                 weight = if (weightInActive.value) knownTag.weight else null,
                 visualTagNumber = if (addTagModeActive.value) knownTag.visualTagNumber else null,
-                markNumber = currentMarkNumber.value,
-                markName = if (groupsActive.value) currentMarkName.value else null
+                markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                markName = if (groupsOn) currentMarkName.value else null,
+                vaccineName = tagVaccineName
             )
         } else {
             ScannedTag(
@@ -1874,8 +1866,9 @@ class MainActivity : ComponentActivity() {
                 tagId = t,
                 latitude = lat,
                 longitude = lng,
-                markNumber = currentMarkNumber.value,
-                markName = if (groupsActive.value) currentMarkName.value else null
+                markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                markName = if (groupsOn) currentMarkName.value else null,
+                vaccineName = tagVaccineName
             )
         }
 
