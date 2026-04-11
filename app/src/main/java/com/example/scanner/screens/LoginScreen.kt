@@ -3,9 +3,6 @@ package vet.buffalo.scanner.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -30,8 +27,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -49,47 +44,12 @@ import vet.buffalo.scanner.auth.getFirebaseIdTokenFromResult
 import vet.buffalo.scanner.auth.getGoogleSignInIntent
 import vet.buffalo.scanner.auth.getGoogleWebClientId
 import vet.buffalo.scanner.ui.theme.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
-
-private const val LOGO_PDF_ASSET = "logo_buffalo_analytics.pdf"
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
-}
-
-/** Renders the first page of the PDF from assets to a Bitmap, or null on failure. */
-private suspend fun loadLogoBitmapFromAsset(context: android.content.Context): Bitmap? = withContext(Dispatchers.IO) {
-    try {
-        context.assets.open(LOGO_PDF_ASSET).use { input ->
-            val tempFile = File.createTempFile("logo_", ".pdf")
-            tempFile.deleteOnExit()
-            FileOutputStream(tempFile).use { output -> input.copyTo(output) }
-            ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    if (renderer.pageCount == 0) return@withContext null
-                    renderer.openPage(0).use { page ->
-                        val w = page.width
-                        val h = page.height
-                        val maxSide = 512
-                        val scale = if (w > h) maxSide.toFloat() / w else maxSide.toFloat() / h
-                        val bw = (w * scale).toInt().coerceAtLeast(1)
-                        val bh = (h * scale).toInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap
-                    }
-                }
-            }
-        }
-    } catch (_: Exception) {
-        null
-    }
 }
 
 @Composable
@@ -140,10 +100,6 @@ fun LoginScreen(
             isLoading = false
         }
     }
-    val logoBitmap = remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(Unit) {
-        loadLogoBitmapFromAsset(context)?.asImageBitmap()?.let { logoBitmap.value = it }
-    }
 
     DisposableEffect(Unit) {
         onKeepBarsHidden()
@@ -154,22 +110,17 @@ fun LoginScreen(
         modifier = Modifier.fillMaxSize(),
         color = LoginBackground
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar — minimal, dark
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Back button pinned to top-left, not part of flow
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopStart)
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = LoginTextPrimary
-                    )
-                }
+                Icon(
+                    Icons.Default.ArrowBack,
+                    contentDescription = "Back",
+                    tint = LoginTextPrimary
+                )
             }
 
             Column(
@@ -180,26 +131,17 @@ fun LoginScreen(
                     .padding(bottom = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(4.dp))
-
-                if (logoBitmap.value != null) {
-                    Image(
-                        bitmap = logoBitmap.value!!,
-                        contentDescription = "Buffalo Analytics logo",
-                        modifier = Modifier.size(130.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(R.drawable.logo_buffalo_analytics),
-                        contentDescription = "Buffalo Analytics logo",
-                        modifier = Modifier.size(130.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
+                Image(
+                    painter = painterResource(R.drawable.new_logo),
+                    contentDescription = "Buffalo Analytics logo",
+                    modifier = Modifier
+                        .size(260.dp)
+                        .offset(y = (-50).dp),
+                    contentScale = ContentScale.Fit
+                )
                 Box(
                     modifier = Modifier
+                        .offset(y = (-110).dp)
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
@@ -217,17 +159,63 @@ fun LoginScreen(
                                 )
                             )
                         }
-                )
-                Spacer(modifier = Modifier.height(16.dp))
+                ) {}
                 Text(
-                    "EAR TAG SCANNING · ANIMAL ID",
+                    "TAG SCANNING · ANIMAL ID",
                     fontSize = 11.sp,
                     color = LoginTextSecondary,
                     letterSpacing = 1.5.sp,
-                    modifier = Modifier.padding(top = 12.dp)
+                    modifier = Modifier.offset(y = (-106).dp)
                 )
 
-                Spacer(modifier = Modifier.height(36.dp))
+                Spacer(modifier = Modifier.height((-86).dp))
+
+                // QR Code login - FIRST
+                OutlinedButton(
+                    onClick = onQrLogin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = LoginTextPrimary,
+                        containerColor = LoginGoogleButtonBg
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LoginDivider)
+                ) {
+                    Icon(
+                        Icons.Default.QrCode2,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        tint = LoginAccent
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        "Login with QR Code",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Divider
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginDivider, thickness = 1.dp)
+                    Text(
+                        "  or  ",
+                        fontSize = 13.sp,
+                        color = LoginTextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginDivider, thickness = 1.dp)
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
 
                 // Email
                 Text(
@@ -368,22 +356,6 @@ fun LoginScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginDivider, thickness = 1.dp)
-                    Text(
-                        "  or  ",
-                        fontSize = 13.sp,
-                        color = LoginTextSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginDivider, thickness = 1.dp)
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
                 // Continue with Google — only shown when Google Play Services is available
                 if (googlePlayAvailable) {
                     OutlinedButton(
@@ -426,33 +398,6 @@ fun LoginScreen(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                }
-
-                OutlinedButton(
-                    onClick = onQrLogin,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    enabled = !isLoading,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = LoginTextPrimary,
-                        containerColor = LoginGoogleButtonBg
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LoginDivider)
-                ) {
-                    Icon(
-                        Icons.Default.QrCode2,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        tint = LoginAccent
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        "Login with QR Code",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))

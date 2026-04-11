@@ -153,26 +153,26 @@ data class TagJsonData(
 
 /**
  * A single tag entry for POST /scan-tags/bulk-scan.
- * Field order and JSON names align with `scanning_animals_buffer` rows (e.g. medicine_package_uuid_b64).
+ * Field order and JSON names align with `scanning_animals_buffer` rows.
  */
 data class BulkScanTag(
     @SerializedName("user_id")                   val userId: Long?,
     @SerializedName("tag_number")                val tagNumber: String,
     @SerializedName("scanned_at")                val scannedAt: String,
-    @SerializedName("synced")                   val synced: Boolean = false,
+    @SerializedName("synced")                    val synced: Boolean = false,
     @SerializedName("latitude")                  val latitude: Double?,
     @SerializedName("longitude")                 val longitude: Double?,
     @SerializedName("fingerprint")               val fingerprint: String,
-    @SerializedName("fingerprint_hash")         val fingerprintHash: String,
-    @SerializedName(value = "medicine_package_uuid_b64", alternate = ["package_uuid_b64"])
+    @SerializedName("fingerprint_hash")          val fingerprintHash: String,
+    @SerializedName(value = "package_uuid_b64", alternate = ["medicine_package_uuid_b64"])
     val medicinePackageUuidB64: String? = null,
     /**
      * Serialised as a JSON string (not a nested object) so the server stores it in its json column as-is.
      */
-    @SerializedName("json")                     val json: String? = null,
-    @SerializedName("person_id")               val personId: Long? = null,
-    @SerializedName("bunr_id")                  val bunrId: Long? = null,
-    @SerializedName("mark")                     val mark: String? = null
+    @SerializedName("json")                      val json: String? = null,
+    @SerializedName("person_id")                 val personId: Long? = null,
+    @SerializedName("bunr_id")                   val bunrId: Long? = null,
+    @SerializedName("mark")                      val mark: String? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */

@@ -1,4 +1,4 @@
-package vet.buffalo.scanner
+﻿package vet.buffalo.scanner
 
 import android.Manifest
 import vet.buffalo.scanner.BuildConfig
@@ -15,7 +15,6 @@ import android.net.NetworkRequest
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.location.Criteria
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -29,7 +28,6 @@ import android.view.View
 import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
-import java.util.function.Consumer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -39,27 +37,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.MonitorWeight
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
@@ -69,15 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import vet.buffalo.scanner.auth.SessionManager
@@ -98,6 +78,8 @@ import vet.buffalo.scanner.screens.SettingsScreen
 import vet.buffalo.scanner.screens.WeightInScreen
 import vet.buffalo.scanner.screens.FarmSelectionScreen
 import vet.buffalo.scanner.screens.FarmSelection
+import vet.buffalo.scanner.screens.HomeMenuScreen
+import vet.buffalo.scanner.screens.TopBarStatusPill
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
 import vet.buffalo.scanner.update.OtaUpdateManager
@@ -105,51 +87,18 @@ import vet.buffalo.scanner.update.UpdateResult
 import java.util.*
 
 private const val TAG_LOCATION = "ScannerLocation"
-private const val PREFS_LOCATION = "scanner_location"
-private const val KEY_MANUAL_LAT = "manual_lat"
-private const val KEY_MANUAL_LNG = "manual_lng"
 
-private enum class AppSection { HOME, FARM_SELECTION, MEDICINE_TYPE_SELECTION, VACCINE_SELECTION, VACCINATION, WEIGHT_IN, MY_SCANS, MY_PERSONS, ADD_TAG, DOB, GROUPS, SETTINGS }
-
-private fun isScannerReady(status: String): Boolean {
+internal fun isScannerReady(status: String): Boolean {
     val normalized = status.trim().lowercase(Locale.getDefault())
     // Only treat scanner as ready when serial port is explicitly opened.
     // This avoids false positives from texts like "Opening serial...".
     return normalized.startsWith("serial open:")
 }
 
-private fun isScannerArmedAndReady(status: String, isArmed: Boolean): Boolean {
+internal fun isScannerArmedAndReady(status: String, isArmed: Boolean): Boolean {
     return isArmed && isScannerReady(status)
 }
 
-enum class SyncStatus { PENDING, SYNCED, FAILED }
-
-data class ScannedTag(
-    val id: String,
-    val tagId: String,
-    val timestamp: Long = System.currentTimeMillis(),
-    val latitude: Double? = null,
-    val longitude: Double? = null,
-    val weight: Double? = null,
-    /** The short number printed/laser-etched on the physical ear tag (e.g. "5"). Separate from the RFID electronic number. */
-    val visualTagNumber: String? = null,
-    /** Whether this tag has been successfully uploaded to the server buffer table. */
-    val syncStatus: SyncStatus = SyncStatus.PENDING,
-    /** Animal sex — "M" for Male, "F" for Female, null if not recorded. */
-    val sex: String? = null,
-    /** Date of birth in ISO format "yyyy-MM-dd", null if not recorded. */
-    val dob: String? = null,
-    /** Pregnancy status — true = pregnant, false = not pregnant, null = not recorded. */
-    val isPregnant: Boolean? = null,
-    /** Ear tag location setting at time of scan. */
-    val earTagLocation: String? = null,
-    /** The mark (group) number this tag was scanned under. */
-    val markNumber: Int = 1,
-    /** The display name of the mark at time of scan. */
-    val markName: String? = null,
-    /** The vaccine/medicine name active at scan time — null if Vaccinate was not selected. */
-    val vaccineName: String? = null
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 class MainActivity : ComponentActivity() {
@@ -176,11 +125,7 @@ class MainActivity : ComponentActivity() {
     val latestLocation = mutableStateOf<Location?>(null)
     /** Manual fallback when GPS never delivers a fix. Pair(lat, lng). Persisted. */
     val manualLocation = mutableStateOf<Pair<Double, Double>?>(null)
-    private var backgroundLocationListener: LocationListener? = null
-    private var locationManager: LocationManager? = null
-    private var locationPollRunnable: Runnable? = null
-    private val locationPollIntervalMs = 2000L
-    private var locationPollCount = 0
+    private lateinit var locationHelper: LocationHelper
     /** Remember active section so location can restart after resume when needed. */
     private var currentSectionForLocation: AppSection = AppSection.HOME
     /** Mutable state for the current section — allows dispatchKeyEvent to navigate. */
@@ -208,11 +153,7 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
     private var lastUpdateCheckWasOffline = false
-    private var syncRetryJob: kotlinx.coroutines.Job? = null
-    private val retryGson = com.google.gson.GsonBuilder()
-        .serializeNulls()
-        .serializeSpecialFloatingPointValues()
-        .create()
+    private lateinit var scanSyncManager: ScanSyncManager
     /** True when Weight In is active — set from setContent so addTag can check it. */
     private val weightInActive = mutableStateOf(false)
     /** Non-null (tag id) when an Add Tag dialog should be shown for a freshly scanned tag. */
@@ -226,9 +167,7 @@ class MainActivity : ComponentActivity() {
 
     /** True only when the Vaccinate function is active in the current scanning session. */
     private val vaccinateActive = mutableStateOf(false)
-    /** The currently selected vaccine name (class-level so syncTagImmediately can read it). */
     private val selectedVaccine = mutableStateOf("")
-    /** The currently selected medicine id (class-level so syncTagImmediately can read it). */
     private val selectedMedicines = mutableStateOf<List<vet.buffalo.scanner.api.Medicine>>(emptyList())
     /** The currently selected medicine type (set on the type-selection screen). */
     private val selectedMedicineTypeId   = mutableStateOf<Long>(0L)
@@ -292,9 +231,29 @@ class MainActivity : ComponentActivity() {
             window.decorView.requestLayout()
         }
 
-        loadManualLocationFromPrefs()
+        locationHelper = LocationHelper(this, latestLocation, manualLocation, mainHandler)
+        locationHelper.loadManualLocationFromPrefs()
+        // Start GPS warming up on app startup (before user enters Scan screen)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            locationHelper.startLocationUpdates()
+        }
+        scanSyncManager = ScanSyncManager(
+            context            = this,
+            lifecycleScope     = lifecycleScope,
+            scannedTags        = scannedTags,
+            scanDb             = { if (::scanDb.isInitialized) scanDb else null },
+            vaccinateActive    = vaccinateActive,
+            selectedVaccine    = selectedVaccine,
+            selectedMedicines  = selectedMedicines,
+            selectedPersonId   = selectedPersonId,
+            selectedBunrId     = selectedBunrId,
+            groupsActive       = groupsActive,
+            activeSessionId    = activeSessionId,
+            isNetworkConnected = isNetworkConnected,
+            onSessionsChanged  = { refreshSavedSessions() }
+        )
+        scanSyncManager.startSyncRetryLoop()
         updateNetworkState()
-        startSyncRetryLoop()
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             connectivityCallback = object : ConnectivityManager.NetworkCallback() {
@@ -376,6 +335,7 @@ class MainActivity : ComponentActivity() {
                 // Show login screen on startup if the user is not yet logged in
                 var userLoggedIn by remember { mutableStateOf(sessionManager.isLoggedIn()) }
                 var showLoginScreen by remember { mutableStateOf(!userLoggedIn) }
+                var showQrAuthScreen by remember { mutableStateOf(false) }
                 val mainScope = androidx.compose.runtime.rememberCoroutineScope()
                 // Warm the local cache whenever the user becomes (or is already) logged in.
                 // Fires on first composition if already logged in, and again after each login.
@@ -453,16 +413,12 @@ class MainActivity : ComponentActivity() {
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (selectedSection != AppSection.HOME || addingFunctionToSession) {
+                                            if (selectedSection.showBackButton || addingFunctionToSession) {
                                                 IconButton(
                                     onClick = {
-                                        if (addingFunctionToSession) {
-                                            addingFunctionToSession = false
-                                            selectedSection = AppSection.VACCINATION
-                                        } else when (selectedSection) {
-                                            AppSection.VACCINE_SELECTION -> selectedSection = AppSection.MEDICINE_TYPE_SELECTION
-                                            else -> selectedSection = AppSection.HOME
-                                        }
+                                        val (dest, stillAdding) = navigateBack(selectedSection, addingFunctionToSession)
+                                        addingFunctionToSession = stillAdding
+                                        selectedSection = dest
                                     },
                                                     modifier = Modifier
                                                         .size(40.dp)
@@ -477,20 +433,7 @@ class MainActivity : ComponentActivity() {
                                                 Spacer(modifier = Modifier.width(8.dp))
                                             }
                                             Text(
-                                                when (selectedSection) {
-                                                    AppSection.HOME -> ""
-                                                    AppSection.FARM_SELECTION -> "Assign Farm"
-                                                    AppSection.MEDICINE_TYPE_SELECTION -> ""
-                                                    AppSection.VACCINE_SELECTION -> ""
-                                                    AppSection.VACCINATION -> ""
-                                                    AppSection.WEIGHT_IN -> "Weight In"
-                                                    AppSection.MY_SCANS -> "My Scans"
-                                                    AppSection.MY_PERSONS -> "My Persons"
-                                                    AppSection.ADD_TAG -> "Add Tag"
-                                                    AppSection.DOB -> "DOB"
-                                                    AppSection.GROUPS -> "Groups"
-                                                    AppSection.SETTINGS -> "Settings"
-                                                },
+                                                selectedSection.title,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 18.sp,
                                                 color = Primary
@@ -599,15 +542,9 @@ class MainActivity : ComponentActivity() {
                             val activity = context as? MainActivity
                             activity?.currentSectionForLocation = selectedSection
                             if (selectedSection == AppSection.VACCINATION && !dialogOpen) {
-                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                                    activity?.startLocationUpdates()
-                                }
                                 activity?.startContinuousScan()
                             } else {
                                 // Stop scanning on every other screen AND whenever any dialog is open
-                                if (selectedSection != AppSection.VACCINATION) {
-                                    activity?.stopLocationUpdates()
-                                }
                                 activity?.stopContinuousScan()
                             }
                             if (selectedSection == AppSection.MY_SCANS) {
@@ -721,11 +658,11 @@ class MainActivity : ComponentActivity() {
                                     manualLocationState = manualLocation,
                                     onSetManualLocation = { lat, lng ->
                                         manualLocation.value = Pair(lat, lng)
-                                        saveManualLocationToPrefs()
+                                        locationHelper.saveManualLocationToPrefs()
                                     },
                                     onClearManualLocation = {
                                         manualLocation.value = null
-                                        saveManualLocationToPrefs()
+                                        locationHelper.saveManualLocationToPrefs()
                                     },
                                     scannerReady = isScannerArmedAndReady(
                                         status = serialStatusState.value,
@@ -836,6 +773,9 @@ class MainActivity : ComponentActivity() {
                                             Log.e(TAG_LOCATION, "Error executing extract", e)
                                             Toast.makeText(this@MainActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                                         }
+                                    },
+                                    onRetrySync = { row ->
+                                        scanSyncManager.retrySingleScan(row.scan.id)
                                     }
                                 )
                                 AppSection.MY_PERSONS -> MyPersonsScreen()
@@ -886,7 +826,7 @@ class MainActivity : ComponentActivity() {
                                     scanDb.updateScan(updatedTag)
                                     refreshSavedSessions()
                                 }
-                                syncTagImmediately(updatedTag)
+                                scanSyncManager.syncTagImmediately(updatedTag)
                                 editingTag = null
                             },
                             onDismiss = { editingTag = null }
@@ -913,7 +853,7 @@ class MainActivity : ComponentActivity() {
                                     scannedTags[idx] = t
                                     t
                                 } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
-                                syncTagImmediately(finalTag)
+                                scanSyncManager.syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
                             },
                             onDismiss = {
@@ -948,23 +888,24 @@ class MainActivity : ComponentActivity() {
                                     vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
                                 )
                                 scannedTags.add(0, newTag)
-                                syncTagImmediately(newTag)
+                                scanSyncManager.syncTagImmediately(newTag)
                                 showManualAddDialog = false
                             },
                             onDismiss = { showManualAddDialog = false }
                         )
                     }
 
-                    var showQrAuthScreen by remember { mutableStateOf(false) }
-
                     if (showLoginScreen) {
                         if (showQrAuthScreen) {
                             QrAuthScreen(
                                 sessionManager = sessionManager,
                                 onLoginSuccess = {
+                                    // Set showLoginScreen false FIRST so Compose never
+                                    // briefly renders ProfileScreen between state changes
+                                    showLoginScreen = false
                                     showQrAuthScreen = false
                                     userLoggedIn = true
-                                    showLoginScreen = false
+                                    selectedSection = AppSection.HOME
                                 },
                                 onBack = { showQrAuthScreen = false },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() }
@@ -975,7 +916,13 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = {
                                     val stillLoggedIn = sessionManager.isLoggedIn()
                                     userLoggedIn = stillLoggedIn
-                                    showLoginScreen = !stillLoggedIn
+                                    // If user logged out, show the login screen; otherwise just close profile
+                                    if (!stillLoggedIn) {
+                                        showLoginScreen = true
+                                    } else {
+                                        showLoginScreen = false
+                                    }
+                                    selectedSection = AppSection.HOME
                                 },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() }
                             )
@@ -986,6 +933,7 @@ class MainActivity : ComponentActivity() {
                                     if (sessionManager.isLoggedIn()) {
                                         userLoggedIn = true
                                         showLoginScreen = false
+                                        selectedSection = AppSection.HOME
                                     }
                                 },
                                 onKeepBarsHidden = { reApplySystemBarVisibility() },
@@ -1151,25 +1099,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        stopLocationUpdates()
+        locationHelper.stopLocationUpdates()
         stopContinuousScan()
     }
 
     override fun onResume() {
         super.onResume()
         updateNetworkState()
-        // Only restart scanning if on the scan screen AND no dialog is waiting for user input
         if (currentSectionForLocation == AppSection.VACCINATION && pendingAddTagId.value == null) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                startLocationUpdates()
+                locationHelper.startLocationUpdates()
             }
             startContinuousScan()
         }
     }
 
     override fun onDestroy() {
-        syncRetryJob?.cancel()
-        syncRetryJob = null
+        scanSyncManager.cancelSyncRetryLoop()
         (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.let { cm ->
             connectivityCallback?.let { try { cm.unregisterNetworkCallback(it) } catch (_: Exception) { } }
         }
@@ -1181,7 +1127,7 @@ class MainActivity : ComponentActivity() {
         usbBroadcastReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
         usbBroadcastReceiver = null
         stopContinuousScan()
-        stopLocationUpdates()
+        locationHelper.stopLocationUpdates()
         rfidSerial.close()
         super.onDestroy()
     }
@@ -1230,544 +1176,19 @@ class MainActivity : ComponentActivity() {
         }
         val wasOffline = !isNetworkConnected.value
         isNetworkConnected.value = connected
-        // Retry pending scans when coming back online
         if (connected && (wasOffline || lastUpdateCheckWasOffline)) {
             lastUpdateCheckWasOffline = false
-            lifecycleScope.launch { retrySyncPendingTags() }
+            if (::scanSyncManager.isInitialized) {
+                lifecycleScope.launch { scanSyncManager.retrySyncPendingTags() }
+            }
         }
         if (!connected) lastUpdateCheckWasOffline = true
-    }
-
-    private fun loadManualLocationFromPrefs() {
-        val prefs = getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-        val lat = prefs.getString(KEY_MANUAL_LAT, null)?.toDoubleOrNull()
-        val lng = prefs.getString(KEY_MANUAL_LNG, null)?.toDoubleOrNull()
-        if (lat != null && lng != null) manualLocation.value = Pair(lat, lng)
-    }
-
-    private fun saveManualLocationToPrefs() {
-        getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE).edit().apply {
-            manualLocation.value?.let { (lat, lng) ->
-                putString(KEY_MANUAL_LAT, lat.toString())
-                putString(KEY_MANUAL_LNG, lng.toString())
-            } ?: run {
-                remove(KEY_MANUAL_LAT)
-                remove(KEY_MANUAL_LNG)
-            }
-            apply()
-        }
-    }
-
-    /** Try to get a location from any enabled provider or getBestProvider (Criteria). Also tries ACCURACY_COARSE. */
-    private fun getLocationFromAnyProvider(lm: LocationManager, logDetail: Boolean = false): Location? {
-        var best: Location? = null
-        val providers = try { lm.getProviders(true) } catch (_: SecurityException) { emptyList<String>() }
-        if (logDetail) Log.d(TAG_LOCATION, "getLocationFromAnyProvider: enabled providers=$providers")
-        for (provider in providers) {
-            try {
-                val loc = lm.getLastKnownLocation(provider)
-                if (loc != null && (best == null || loc.time > best!!.time)) best = loc
-            } catch (_: SecurityException) { }
-        }
-        val criteriaFine = Criteria().apply { accuracy = Criteria.ACCURACY_FINE }
-        val bestFine = try { lm.getBestProvider(criteriaFine, true) } catch (_: Exception) { null }
-        if (logDetail) Log.d(TAG_LOCATION, "getLocationFromAnyProvider: getBestProvider(FINE)=$bestFine")
-        for (p in listOf(bestFine, try { lm.getBestProvider(Criteria().apply { accuracy = Criteria.ACCURACY_COARSE }, true) } catch (_: Exception) { null })) {
-            if (p != null) {
-                try {
-                    val loc = lm.getLastKnownLocation(p)
-                    if (loc != null && (best == null || loc.time > best!!.time)) best = loc
-                } catch (_: SecurityException) { }
-            }
-        }
-        if (best == null && logDetail) Log.d(TAG_LOCATION, "getLocationFromAnyProvider: no location from any provider (device has no cached fix yet)")
-        return best
-    }
-
-    /** Start location updates using built-in GPS only (no Play Services). Best effort to get a fix. */
-    fun startLocationUpdates() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
-        if (backgroundLocationListener != null) return
-
-        val lm = locationManager ?: (getSystemService(Context.LOCATION_SERVICE) as? LocationManager).also { locationManager = it }
-        if (lm == null) return
-
-        val last = getLocationFromAnyProvider(lm, logDetail = true)
-        if (last != null) {
-            latestLocation.value = last
-            Log.d(TAG_LOCATION, "startLocationUpdates: lastKnown lat=${last.latitude} lng=${last.longitude} provider=${last.provider}")
-        }
-
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                latestLocation.value = location
-                Log.d(TAG_LOCATION, "LocationManager update: lat=${location.latitude} lng=${location.longitude} provider=${location.provider}")
-            }
-            override fun onProviderDisabled(provider: String) {}
-            override fun onProviderEnabled(provider: String) {}
-            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
-        }
-        backgroundLocationListener = listener
-        try {
-            val providers = try { lm.getProviders(true) } catch (_: SecurityException) { emptyList() }
-            for (provider in providers) {
-                try {
-                    lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
-                    Log.d(TAG_LOCATION, "startLocationUpdates: registered provider=$provider (0ms, 0m)")
-                } catch (_: Exception) { }
-            }
-            if (providers.isEmpty()) {
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
-                    Log.d(TAG_LOCATION, "startLocationUpdates: GPS registered (0ms, 0m)")
-                }
-                try {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
-                    lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
-                } catch (_: Exception) { }
-            }
-
-            locationPollCount = 0
-            locationPollRunnable = object : Runnable {
-                override fun run() {
-                    if (backgroundLocationListener == null) return
-                    val loc = getLocationFromAnyProvider(lm)
-                    if (loc != null) {
-                        latestLocation.value = loc
-                        Log.d(TAG_LOCATION, "location poll: got lastKnown lat=${loc.latitude} lng=${loc.longitude} provider=${loc.provider}")
-                    } else {
-                        locationPollCount++
-                        if (locationPollCount % 5 == 1) Log.d(TAG_LOCATION, "location poll: still no fix (poll #$locationPollCount — first fix can take 1–2 min outdoors)")
-                    }
-                    mainHandler.postDelayed(this, locationPollIntervalMs)
-                }
-            }
-            mainHandler.post(locationPollRunnable!!)
-            Log.d(TAG_LOCATION, "startLocationUpdates: polling all providers now and every ${locationPollIntervalMs}ms")
-
-            if (Build.VERSION.SDK_INT >= 30) {
-                val consumer = Consumer<Location> { location ->
-                    if (location != null) {
-                        latestLocation.value = location
-                        Log.d(TAG_LOCATION, "getCurrentLocation callback: lat=${location.latitude} lng=${location.longitude} provider=${location.provider}")
-                    }
-                }
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    try {
-                        lm.getCurrentLocation(LocationManager.GPS_PROVIDER, null, mainExecutor, consumer)
-                        Log.d(TAG_LOCATION, "startLocationUpdates: getCurrentLocation(GPS) requested (API 30+)")
-                    } catch (e: Exception) {
-                        Log.w(TAG_LOCATION, "startLocationUpdates: getCurrentLocation(GPS) failed", e)
-                    }
-                }
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    try {
-                        lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, mainExecutor, consumer)
-                        Log.d(TAG_LOCATION, "startLocationUpdates: getCurrentLocation(NETWORK) requested (API 30+)")
-                    } catch (e: Exception) {
-                        Log.w(TAG_LOCATION, "startLocationUpdates: getCurrentLocation(NETWORK) failed", e)
-                    }
-                }
-            } else {
-                val oneShotListener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        latestLocation.value = location
-                        Log.d(TAG_LOCATION, "requestSingleUpdate callback: lat=${location.latitude} lng=${location.longitude} provider=${location.provider}")
-                        try { lm.removeUpdates(this) } catch (_: SecurityException) { }
-                    }
-                    override fun onProviderDisabled(provider: String) {}
-                    override fun onProviderEnabled(provider: String) {}
-                    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
-                }
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    try {
-                        lm.requestSingleUpdate(LocationManager.GPS_PROVIDER, oneShotListener, Looper.getMainLooper())
-                        Log.d(TAG_LOCATION, "startLocationUpdates: requestSingleUpdate(GPS) requested (API <30)")
-                    } catch (e: Exception) {
-                        Log.w(TAG_LOCATION, "startLocationUpdates: requestSingleUpdate(GPS) failed", e)
-                    }
-                }
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    try {
-                        lm.requestSingleUpdate(LocationManager.NETWORK_PROVIDER, oneShotListener, Looper.getMainLooper())
-                        Log.d(TAG_LOCATION, "startLocationUpdates: requestSingleUpdate(NETWORK) requested (API <30)")
-                    } catch (e: Exception) {
-                        Log.w(TAG_LOCATION, "startLocationUpdates: requestSingleUpdate(NETWORK) failed", e)
-                    }
-                }
-            }
-        } catch (e: SecurityException) {
-            Log.e(TAG_LOCATION, "startLocationUpdates: SecurityException", e)
-        }
-    }
-
-    /** Stop location updates. */
-    fun stopLocationUpdates() {
-        locationPollRunnable?.let { mainHandler.removeCallbacks(it) }
-        locationPollRunnable = null
-        val listener = backgroundLocationListener
-        if (listener != null) {
-            backgroundLocationListener = null
-            locationManager?.removeUpdates(listener)
-        }
-        Log.d(TAG_LOCATION, "stopLocationUpdates")
-    }
-
-    /**
-     * Saves [tag] to the local DB (creating a session if needed) and immediately
-     * uploads it to the buffer table via the bulk-scan API.
-     * Safe to call multiple times for the same tag (DB uses REPLACE, API is idempotent per run).
-     */
-    private fun syncTagImmediately(tag: ScannedTag) {
-        // Everything runs inside a single lifecycleScope coroutine so the payload is built
-        // BEFORE the DB insert — guaranteeing the retry loop always has something to re-send.
-        lifecycleScope.launch {
-            fun updateStatus(newStatus: SyncStatus) {
-                val idx = scannedTags.indexOfFirst { it.id == tag.id }
-                if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = newStatus)
-                Log.d(TAG_LOCATION, "syncTagImmediately: status=$newStatus tag=${tag.tagId}")
-            }
-            try {
-                val (fingerprint, fingerprintHash) = DeviceFingerprint.get(this@MainActivity)
-                val userId = vet.buffalo.scanner.auth.SessionManager(this@MainActivity).getProfile()?.id
-                val deviceTz = java.util.TimeZone.getDefault()
-                val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
-                    timeZone = deviceTz
-                }
-                val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).apply {
-                    timeZone = deviceTz
-                }
-                val scannedAtStr = isoFmt.format(java.util.Date(tag.timestamp))
-
-                val measurements: List<vet.buffalo.scanner.api.MeasurementEntry>? =
-                    tag.weight?.let { w ->
-                        listOf(
-                            vet.buffalo.scanner.api.MeasurementEntry(
-                                measurementDate = dateFmt.format(java.util.Date(tag.timestamp)),
-                                value           = w
-                            )
-                        )
-                    }
-
-                // Only include vaccine/medicine data when the Vaccinate function is active
-                val isVaccinateOn = vaccinateActive.value
-                val activeMedicines = if (isVaccinateOn) selectedMedicines.value else emptyList()
-
-                val firstMedicineId = activeMedicines.firstOrNull()?.id
-                val packageUuidB64: String? = firstMedicineId?.let {
-                    android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
-                }
-
-                val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
-                    activeMedicines.takeIf { it.isNotEmpty() }?.map { medicine ->
-                        vet.buffalo.scanner.api.VaccineEntry(
-                            medicineId             = medicine.id,
-                            medicineName           = medicine.name,
-                            medicinePackageUuidB64 = android.util.Base64.encodeToString(
-                                medicine.id.toString().toByteArray(), android.util.Base64.NO_WRAP
-                            ),
-                            administeredByPersonId = userId,
-                            dateOfDose             = scannedAtStr
-                        )
-                    }
-
-                val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
-                val sessionPersonId = selectedPersonId.value
-                val sessionBunrId = selectedBunrId.value
-                // Only send a group/mark when the Groups function is active for this session.
-                val tagMark: String? = if (groupsActive.value) {
-                    tag.markName?.ifBlank { null } ?: "Group ${tag.markNumber}"
-                } else null
-
-                val tagJsonString: String? =
-                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || groupsActive.value) {
-                        com.google.gson.GsonBuilder()
-                            .serializeNulls()
-                            .create()
-                            .toJson(
-                                vet.buffalo.scanner.api.TagJsonData(
-                                    visualTagNumber = visualTagNumber,
-                                    sex             = tag.sex,
-                                    pregnant        = when (tag.isPregnant) { true -> "Yes"; false -> "No"; else -> null },
-                                    dateOfBirth     = tag.dob,
-                                    measurements    = measurements,
-                                    vaccines        = vaccines,
-                                    personId        = sessionPersonId,
-                                    bunrId          = sessionBunrId,
-                                    mark            = tagMark
-                                )
-                            )
-                    } else null
-
-                val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
-                    userId                   = userId,
-                    tagNumber                = normalizeTagNumber(tag.tagId),
-                    scannedAt                = scannedAtStr,
-                    synced                   = false,
-                    // Server requires float (not null) — fall back to 0.0 when GPS has no fix
-                    latitude                 = tag.latitude ?: 0.0,
-                    longitude                = tag.longitude ?: 0.0,
-                    fingerprint              = fingerprint,
-                    fingerprintHash          = fingerprintHash,
-                    medicinePackageUuidB64   = packageUuidB64,
-                    json                     = tagJsonString,
-                    personId                 = sessionPersonId,
-                    bunrId                   = sessionBunrId,
-                    mark                     = tagMark
-                )
-
-                // Build payload before DB write — this way it is ALWAYS stored alongside the scan
-                // row so the retry loop can re-send the tag even if the first upload fails.
-                val cachedPayload = retryGson.toJson(
-                    vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
-                )
-
-                // ── 1. Local DB — insert scan WITH payload in one IO block ─────────────
-                if (::scanDb.isInitialized) {
-                    // Resolve (or create) session on the Main thread so state update is safe
-                    val sessId = activeSessionId.value ?: run {
-                        val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
-                            .format(java.util.Date())
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            scanDb.createSession(name, vaccineName = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null)
-                        }.also { activeSessionId.value = it }
-                    }
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        try {
-                            // insertScan now stores cachedPayload atomically — retry loop can
-                            // re-send this tag immediately if this upload attempt fails.
-                            scanDb.insertScan(
-                                sessionId     = sessId,
-                                scan          = tag,
-                                vaccineName   = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
-                                cachedPayload = cachedPayload,
-                                markNumber    = tag.markNumber
-                            )
-                            scanDb.upsertRfidTag(
-                                tagId           = tag.tagId,
-                                visualTagNumber = tag.visualTagNumber,
-                                weight          = tag.weight,
-                                timestamp       = tag.timestamp
-                            )
-                        } catch (e: Exception) {
-                            Log.e(TAG_LOCATION, "syncTagImmediately: DB write failed for tag=${tag.tagId}", e)
-                        }
-                    }
-                    refreshSavedSessions()
-                }
-
-                // ── 2. Upload to API ──────────────────────────────────────────────────
-                Log.d(
-                    TAG_LOCATION,
-                    "bulkScan tag=${bulkTag.tagNumber} person_id=${bulkTag.personId} bunr_id=${bulkTag.bunrId} jsonChars=${bulkTag.json?.length ?: 0}"
-                )
-                val resp = vet.buffalo.scanner.api.authApi.bulkScan(
-                    vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
-                )
-                if (resp.isSuccessful) {
-                    Log.d(TAG_LOCATION, "syncTagImmediately: ✓ ${resp.code()} for tag=${tag.tagId}")
-                    updateStatus(SyncStatus.SYNCED)
-                    if (::scanDb.isInitialized) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            scanDb.updateSyncStatus(tag.id, SyncStatus.SYNCED)
-                        }
-                    }
-                } else {
-                    val errorBody = try { resp.errorBody()?.string() } catch (_: Exception) { null } ?: "(empty)"
-                    Log.e(TAG_LOCATION, "syncTagImmediately: ✗ HTTP ${resp.code()} for tag=${tag.tagId} body=$errorBody")
-                    updateStatus(SyncStatus.FAILED)
-                    if (::scanDb.isInitialized) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "syncTagImmediately: exception for tag=${tag.tagId}", e)
-                updateStatus(SyncStatus.FAILED)
-                if (::scanDb.isInitialized) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        scanDb.updateSyncStatus(tag.id, SyncStatus.FAILED)
-                    }
-                }
-            }
-        }
-    }
-
-    // ── Background sync retry loop ────────────────────────────────────────────
-
-    /**
-     * Starts a coroutine that retries all PENDING/FAILED scans every 30 seconds.
-     * Cancelled in onDestroy(). Safe to call multiple times — cancels the old job first.
-     */
-    fun startSyncRetryLoop() {
-        syncRetryJob?.cancel()
-        syncRetryJob = lifecycleScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(30_000L)
-                if (isNetworkConnected.value) {
-                    retrySyncPendingTags()
-                }
-            }
-        }
-    }
-
-    /**
-     * Reads every PENDING or FAILED scan from the local DB that has a cached payload
-     * and re-sends them all in a single bulk request.
-     *
-     * Each cached payload is a BulkScanRequest with one tag. We unwrap all of them,
-     * merge into one BulkScanRequest with N tags, and fire a single API call.
-     * This is far more efficient than N individual requests when recovering from offline.
-     *
-     * Chunked at 200 tags per request to stay within server/memory limits.
-     */
-    private suspend fun retrySyncPendingTags() {
-        if (!::scanDb.isInitialized) return
-        val pending = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            scanDb.getPendingScans()
-        }
-        if (pending.isEmpty()) return
-        Log.d(TAG_LOCATION, "retrySyncPendingTags: ${pending.size} pending scan(s) — sending as bulk")
-
-        // Unwrap each cached payload (each is a single-tag BulkScanRequest) into a flat list.
-        // Skip any that fail to deserialise — corrupted rows should not block the rest.
-        data class TagWithId(val scanId: String, val tag: vet.buffalo.scanner.api.BulkScanTag)
-        val allTags = mutableListOf<TagWithId>()
-        for (p in pending) {
-            try {
-                val raw = retryGson.fromJson(p.cachedPayload, vet.buffalo.scanner.api.BulkScanRequest::class.java)
-                raw.tags.forEach { t ->
-                    allTags.add(TagWithId(
-                        scanId = p.id,
-                        tag    = t.copy(
-                            tagNumber = normalizeTagNumber(t.tagNumber),
-                            latitude  = t.latitude  ?: 0.0,
-                            longitude = t.longitude ?: 0.0
-                        )
-                    ))
-                }
-            } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "retrySyncPendingTags: failed to parse payload for scan=${p.id} — skipping", e)
-            }
-        }
-        if (allTags.isEmpty()) return
-
-        // Send in small chunks. On a server error (5xx) fall back to one-at-a-time so a single
-        // bad tag cannot block all the good ones from syncing.
-        var anySucceeded = false
-        val chunkSize = 30
-
-        suspend fun markSynced(ids: List<String>) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.SYNCED) }
-            }
-            ids.forEach { id ->
-                val idx = scannedTags.indexOfFirst { it.id == id }
-                if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = SyncStatus.SYNCED)
-            }
-            anySucceeded = true
-        }
-
-        suspend fun markFailed(ids: List<String>) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                ids.forEach { id -> scanDb.updateSyncStatus(id, SyncStatus.FAILED) }
-            }
-        }
-
-        // Sends a single TagWithId to the server, returns true on success.
-        suspend fun sendOne(item: TagWithId): Boolean {
-            return try {
-                val resp = vet.buffalo.scanner.api.authApi.bulkScan(
-                    vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(item.tag))
-                )
-                if (resp.isSuccessful) {
-                    markSynced(listOf(item.scanId))
-                    Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ individual tag=${item.tag.tagNumber}")
-                    true
-                } else {
-                    markFailed(listOf(item.scanId))
-                    Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} individual tag=${item.tag.tagNumber}")
-                    false
-                }
-            } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "retrySyncPendingTags: exception for individual tag=${item.tag.tagNumber}", e)
-                false
-            }
-        }
-
-        allTags.chunked(chunkSize).forEach { chunk ->
-            val ids  = chunk.map { it.scanId }
-            val tags = chunk.map { it.tag }
-            try {
-                Log.d(TAG_LOCATION, "retrySyncPendingTags: sending chunk of ${tags.size} tag(s)")
-                val resp = vet.buffalo.scanner.api.authApi.bulkScan(
-                    vet.buffalo.scanner.api.BulkScanRequest(tags = tags)
-                )
-                when {
-                    resp.isSuccessful -> {
-                        Log.d(TAG_LOCATION, "retrySyncPendingTags: ✓ chunk of ${tags.size} synced")
-                        markSynced(ids)
-                    }
-                    resp.code() in 500..599 -> {
-                        // Server error — one bad tag may be crashing the batch.
-                        // Fall back to individual sends so good tags still sync.
-                        Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} chunk of ${tags.size} — retrying one-by-one")
-                        chunk.forEach { item -> sendOne(item) }
-                    }
-                    else -> {
-                        Log.w(TAG_LOCATION, "retrySyncPendingTags: ✗ HTTP ${resp.code()} for chunk of ${tags.size}")
-                        markFailed(ids)
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "retrySyncPendingTags: exception sending chunk of ${tags.size}", e)
-            }
-        }
-        if (anySucceeded) refreshSavedSessions()
-    }
-
-    /**
-     * Normalises a raw tag string from any scanner source into a clean, server-safe tag number.
-     *
-     * FDX-B (ISO 11785) tags are always 15 decimal digits: 3-digit country code + 12-digit
-     * individual number. Some readers append a letter (e.g. 'B', 'C', 'G') as a format/check
-     * indicator, and some output 16 digits (an extra leading zero on the individual number or a
-     * trailing check digit). This function handles all observed variants:
-     *
-     *  - Strips all non-digit characters first (removes letter suffixes / spaces).
-     *  - 15 digits → returned as-is (correct FDX-B format).
-     *  - 16 digits → drop the trailing digit when the number doesn't start with 0;
-     *                drop the leading digit when it starts with 0 (extra leading zero).
-     *  - Other lengths → return the digits-only string (best effort). Falls back to
-     *    alphanumeric (no spaces) only when the raw input contains zero digit characters
-     *    (e.g. a purely manual/visual tag ID).
-     */
-    private fun normalizeTagNumber(raw: String): String {
-        val digitsOnly = raw.filter { it.isDigit() }
-        return when (digitsOnly.length) {
-            15   -> digitsOnly
-            16   -> {
-                val fixed = if (digitsOnly.startsWith("0")) digitsOnly.drop(1) else digitsOnly.dropLast(1)
-                Log.d("Scanner", "normalizeTagNumber: 16→15 '$digitsOnly' → '$fixed'")
-                fixed
-            }
-            else -> {
-                if (digitsOnly.isNotEmpty()) {
-                    Log.d("Scanner", "normalizeTagNumber: non-standard digit count (${digitsOnly.length}) → '$digitsOnly'")
-                    digitsOnly
-                } else {
-                    raw.filter { it.isLetterOrDigit() || it == '-' }
-                }
-            }
-        }
     }
 
     private fun addTag(tagId: String) {
         if (currentSection.value != AppSection.VACCINATION) return
 
-        var t: String = normalizeTagNumber(tagId)
+        var t: String = ScanSyncManager.normalizeTagNumber(tagId)
         if (t.isBlank()) return
         if (t.length < 6) {
             Log.w("Scanner", "addTag: dropped noise tag '$t' (len=${t.length})")
@@ -1803,7 +1224,7 @@ class MainActivity : ComponentActivity() {
         if (hasPermission) {
             val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             if (lm != null) {
-                val last = getLocationFromAnyProvider(lm, logDetail = true)
+                val last = locationHelper.getLocationFromAnyProvider(lm, logDetail = true)
                 if (last != null) {
                     lat = last.latitude
                     lng = last.longitude
@@ -1881,7 +1302,7 @@ class MainActivity : ComponentActivity() {
                 pendingAddTagId.value = newTag.id
             }
             else -> {
-                syncTagImmediately(newTag)
+                scanSyncManager.syncTagImmediately(newTag)
             }
         }
 
@@ -1962,457 +1383,3 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
-private fun HomeMenuScreen(
-    onStart: (functions: Set<AppSection>) -> Unit,
-    onOpenMyScans: () -> Unit,
-    onOpenMyPersons: () -> Unit = {},
-    isAddingToSession: Boolean = false,
-    currentActiveFunctions: Set<AppSection> = emptySet(),
-    onAddToExistingSession: (Set<AppSection>) -> Unit = {},
-    onSelectionChanged: (Set<AppSection>) -> Unit = {}
-) {
-    val scrollState = rememberScrollState()
-    var selected by remember { mutableStateOf(setOf<AppSection>()) }
-
-    LaunchedEffect(isAddingToSession) { selected = setOf(); onSelectionChanged(setOf()) }
-    LaunchedEffect(selected) { onSelectionChanged(selected) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFE9E9E9))
-    ) {
-      Column(
-        modifier = Modifier
-            .weight(1f)
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-      ) {
-
-        if (isAddingToSession) {
-            Text(
-                "Select a function to add",
-                color = Color(0xFF424242),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val vaccDisabled = isAddingToSession && AppSection.VACCINATION in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Vaccinate",
-                icon = Icons.Default.Vaccines,
-                selected = AppSection.VACCINATION in selected,
-                onToggle = {
-                    if (!vaccDisabled) selected = if (AppSection.VACCINATION in selected)
-                        selected - AppSection.VACCINATION else selected + AppSection.VACCINATION
-                },
-                enabled = !vaccDisabled,
-                modifier = Modifier.weight(1f)
-            )
-            val weightDisabled = isAddingToSession && AppSection.WEIGHT_IN in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Weight In",
-                icon = Icons.Default.MonitorWeight,
-                selected = AppSection.WEIGHT_IN in selected,
-                onToggle = {
-                    if (!weightDisabled) selected = if (AppSection.WEIGHT_IN in selected)
-                        selected - AppSection.WEIGHT_IN else selected + AppSection.WEIGHT_IN
-                },
-                enabled = !weightDisabled,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val addTagDisabled = isAddingToSession && AppSection.ADD_TAG in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Add Tag",
-                icon = Icons.Default.NoteAdd,
-                selected = AppSection.ADD_TAG in selected,
-                onToggle = {
-                    if (!addTagDisabled) selected = if (AppSection.ADD_TAG in selected)
-                        selected - AppSection.ADD_TAG else selected + AppSection.ADD_TAG
-                },
-                enabled = !addTagDisabled,
-                modifier = Modifier.weight(1f)
-            )
-            val dobDisabled = isAddingToSession && AppSection.DOB in currentActiveFunctions
-            HomeFunctionCard(
-                title = "DOB",
-                icon = Icons.Default.AccessTime,
-                selected = AppSection.DOB in selected,
-                onToggle = {
-                    if (!dobDisabled) selected = if (AppSection.DOB in selected)
-                        selected - AppSection.DOB else selected + AppSection.DOB
-                },
-                enabled = !dobDisabled,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Row: Groups | My Scans
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val groupsDisabled = isAddingToSession && AppSection.GROUPS in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Groups",
-                icon = Icons.Default.Category,
-                selected = AppSection.GROUPS in selected,
-                onToggle = {
-                    if (!groupsDisabled) selected = if (AppSection.GROUPS in selected)
-                        selected - AppSection.GROUPS else selected + AppSection.GROUPS
-                },
-                enabled = !groupsDisabled,
-                modifier = Modifier.weight(1f)
-            )
-            if (!isAddingToSession) {
-                Card(
-                    onClick = onOpenMyScans,
-                    modifier = Modifier.weight(1f).height(140.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .background(Color(0xFFF3F3F3), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.List,
-                                contentDescription = null,
-                                tint = Primary,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                        Text(
-                            "My Scans",
-                            color = Color.Black,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-        }
-
-        // Row: My Persons | (empty)
-        if (!isAddingToSession) Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Card(
-                onClick = onOpenMyPersons,
-                modifier = Modifier.weight(1f).height(140.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .background(Color(0xFFF3F3F3), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Person,
-                            contentDescription = null,
-                            tint = Primary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                    Text(
-                        "My Persons",
-                        color = Color.Black,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.weight(1f))
-        }
-
-        Text(
-            text = "v${BuildConfig.VERSION_NAME}",
-            color = Color(0xFF9E9E9E),
-            fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
-      }
-
-      if (isAddingToSession) {
-          if (selected.isNotEmpty()) {
-              Button(
-                  onClick = { onAddToExistingSession(selected) },
-                  modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 16.dp, vertical = 12.dp)
-                      .height(52.dp),
-                  colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                  shape = RoundedCornerShape(10.dp)
-              ) {
-                  Text(
-                      "Add to Session (${selected.size})",
-                      color = Color.White,
-                      fontWeight = FontWeight.Bold,
-                      fontSize = 15.sp
-                  )
-              }
-          }
-      } else if (selected.isNotEmpty()) {
-          Button(
-              onClick = { onStart(selected) },
-              modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 16.dp, vertical = 12.dp)
-                  .height(52.dp),
-              colors = ButtonDefaults.buttonColors(containerColor = Primary),
-              shape = RoundedCornerShape(10.dp)
-          ) {
-              Text(
-                  "Start Session",
-                  color = Color.White,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = 15.sp
-              )
-          }
-      }
-    }
-}
-
-@Composable
-private fun TopBarStatusPill(label: String, isActive: Boolean) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .background(
-                    color = if (isActive) Color(0xFF2E7D32) else Color(0xFFC62828),
-                    shape = CircleShape
-                )
-        )
-        Text(
-            text = label,
-            color = Color(0xFF616161),
-            fontSize = 9.sp,
-            lineHeight = 10.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun HomeFunctionCard(
-    title: String,
-    icon: ImageVector,
-    onToggle: () -> Unit,
-    selected: Boolean = false,
-    enabled: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        onClick = onToggle,
-        modifier = modifier.height(140.dp).alpha(if (enabled) 1f else 0.38f),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) Primary else Color.White
-        ),
-        shape = RoundedCornerShape(12.dp),
-        border = if (selected) null else BorderStroke(1.dp, Color(0xFFEEEEEE)),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 6.dp else 2.dp)
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .background(
-                            if (selected) Color.White.copy(alpha = 0.20f) else Color(0xFFF3F3F3),
-                            CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (selected) Color.White else Primary,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-                Text(
-                    text = title,
-                    color = if (selected) Color.White else Color.Black,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(22.dp)
-                        .background(Color.White.copy(alpha = 0.30f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomePlaceholderCard(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .height(140.dp)
-            .background(Color(0xFFF8F8F8), RoundedCornerShape(12.dp))
-            .border(width = 1.dp, color = Color(0xFFD8D8D8), shape = RoundedCornerShape(12.dp))
-    )
-}
-
-@Composable
-private fun StatusBar(hasGps: Boolean, hasSignal: Boolean, scanCount: Int) {
-    val activeGreen = Color(0xFF2E7D32)
-    val activeGreenBg = Color(0xFFE8F5E9)
-    val countBlue = Primary
-    val countBlueBg = Color(0xFFE3F2FD)
-    val labelGray = Color(0xFF9E9E9E)
-    Surface(
-        color = Color.White,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusItem(
-                    icon = Icons.Default.LocationOn,
-                    iconTint = if (hasGps) activeGreen else labelGray,
-                    iconBg = if (hasGps) activeGreenBg else Color(0xFFF5F5F5),
-                    label = "GPS",
-                    value = if (hasGps) "ACTIVE" else "ACQUIRING",
-                    valueColor = if (hasGps) activeGreen else labelGray
-                )
-                Spacer(modifier = Modifier.width(20.dp))
-                StatusItem(
-                    icon = Icons.Default.Wifi,
-                    iconTint = if (hasSignal) activeGreen else labelGray,
-                    iconBg = if (hasSignal) activeGreenBg else Color(0xFFF5F5F5),
-                    label = "SIGNAL",
-                    value = if (hasSignal) "ONLINE" else "OFFLINE",
-                    valueColor = if (hasSignal) activeGreen else labelGray
-                )
-                Spacer(modifier = Modifier.width(20.dp))
-                StatusItem(
-                    iconContent = { Text("#", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = countBlue) },
-                    iconBg = countBlueBg,
-                    label = "COUNT",
-                    value = scanCount.toString(),
-                    valueColor = Color(0xFF212121)
-                )
-            }
-            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
-        }
-    }
-}
-
-@Composable
-private fun StatusItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconContent: @Composable (() -> Unit)? = null,
-    iconTint: Color = Color.Unspecified,
-    iconBg: Color,
-    label: String,
-    value: String,
-    valueColor: Color
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .background(iconBg, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (iconContent != null) {
-                iconContent()
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = iconTint
-                )
-            }
-        }
-        Column {
-            Text(
-                text = label,
-                fontSize = 8.sp,
-                color = Color(0xFF9E9E9E),
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = value,
-                fontSize = 11.sp,
-                color = valueColor,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}

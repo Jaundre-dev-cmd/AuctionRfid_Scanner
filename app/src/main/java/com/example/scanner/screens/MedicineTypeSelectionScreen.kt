@@ -25,6 +25,13 @@ import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
 
+private fun shouldFilterOutMedicineType(name: String): Boolean {
+    val filteredMedicines = listOf(
+        "Avian Tuberculin"
+    )
+    return filteredMedicines.any { name.equals(it, ignoreCase = true) }
+}
+
 @Composable
 fun MedicineTypeSelectionScreen(
     onTypeSelected: (MedicineType) -> Unit
@@ -44,7 +51,9 @@ fun MedicineTypeSelectionScreen(
                 val resp = authApi.searchMedicineType()
                 if (resp.isSuccessful) {
                     val fetched = resp.body()?.data?.data ?: emptyList()
-                    types = fetched.sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
+                    types = fetched
+                        .filter { !shouldFilterOutMedicineType(it.name) }
+                        .sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
                     scanDb.cacheMedicineTypes(fetched)
                     errorMsg = null
                 } else {
@@ -62,7 +71,9 @@ fun MedicineTypeSelectionScreen(
         // Show cached types immediately — vaccines first, then alphabetical
         val cached = scanDb.getCachedMedicineTypes()
         if (cached.isNotEmpty()) {
-            types     = cached.sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
+            types     = cached
+                .filter { !shouldFilterOutMedicineType(it.name) }
+                .sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
             isLoading = false
         }
         // Refresh in background
@@ -71,7 +82,9 @@ fun MedicineTypeSelectionScreen(
                 val resp = authApi.searchMedicineType()
                 if (resp.isSuccessful) {
                     val fetched = resp.body()?.data?.data ?: emptyList()
-                    types = fetched.sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
+                    types = fetched
+                        .filter { !shouldFilterOutMedicineType(it.name) }
+                        .sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
                     scanDb.cacheMedicineTypes(fetched)
                 }
             } catch (_: Exception) { }

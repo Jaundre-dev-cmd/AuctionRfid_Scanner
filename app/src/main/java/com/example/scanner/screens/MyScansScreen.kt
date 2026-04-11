@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,11 +92,13 @@ fun MyScansScreen(
     onSessionClick: (String) -> Unit = {},
     onBackFromSession: () -> Unit = {},
     onExportSession: (String) -> Unit = {},
-    onExtractAllFiles: () -> Unit = {}
+    onExtractAllFiles: () -> Unit = {},
+    onRetrySync: (ScanTableRow) -> Unit = {}
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
+    var retryingIds by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -121,7 +125,19 @@ fun MyScansScreen(
 
         // ── Content ───────────────────────────────────────────────────────────
         if (selectedTab == 0) {
-            ScannedAnimalsTab(allScans)
+            ScannedAnimalsTab(
+                allScans = allScans,
+                retryingIds = retryingIds,
+                onRetrySync = { row ->
+                    retryingIds = retryingIds + row.scan.id
+                    onRetrySync(row)
+                    // Clear the spinning indicator after 5 s so it doesn't spin forever
+                    scope.launch {
+                        kotlinx.coroutines.delay(5_000)
+                        retryingIds = retryingIds - row.scan.id
+                    }
+                }
+            )
         } else {
             AnimalsTab(animals)
         }
@@ -252,7 +268,11 @@ private fun TabButton(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ScannedAnimalsTab(allScans: List<ScanTableRow>) {
+private fun ScannedAnimalsTab(
+    allScans: List<ScanTableRow>,
+    retryingIds: Set<String> = emptySet(),
+    onRetrySync: (ScanTableRow) -> Unit = {}
+) {
     val hScroll = rememberScrollState()
 
     if (allScans.isEmpty()) {
@@ -263,7 +283,16 @@ private fun ScannedAnimalsTab(allScans: List<ScanTableRow>) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         stickyHeader { ScannedHeader(hScroll) }
         itemsIndexed(allScans, key = { _, row -> row.scan.id }) { idx, row ->
-            ScannedRow(rowNum = idx + 1, row = row, isEven = idx % 2 == 1, hScroll = hScroll)
+            ScannedRow(
+                rowNum = idx + 1,
+                row = row,
+                isEven = idx % 2 == 1,
+                hScroll = hScroll,
+                isRetrying = row.scan.id in retryingIds,
+                onRetrySync = if (row.scan.syncStatus != SyncStatus.SYNCED) {
+                    { onRetrySync(row) }
+                } else null
+            )
             HorizontalDivider(color = DIVIDER_CLR, thickness = 0.5.dp)
         }
     }
@@ -294,18 +323,29 @@ private fun ScannedHeader(hScroll: ScrollState) {
 }
 
 @Composable
-private fun ScannedRow(rowNum: Int, row: ScanTableRow, isEven: Boolean, hScroll: ScrollState) {
+private fun ScannedRow(
+    rowNum: Int,
+    row: ScanTableRow,
+    isEven: Boolean,
+    hScroll: ScrollState,
+    isRetrying: Boolean = false,
+    onRetrySync: (() -> Unit)? = null
+) {
     val tag = row.scan
     Row(
         modifier = Modifier
             .horizontalScroll(hScroll)
-            .background(if (isEven) ROW_EVEN else ROW_ODD),
+            .background(if (isEven) ROW_EVEN else ROW_ODD)
+            .then(
+                if (onRetrySync != null) Modifier.clickable { onRetrySync() }
+                else Modifier
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         DCell(rowNum.toString(), COL_NUM, muted = true, center = true)
 
         // Sync — own column
-        SyncStatusCell(tag.syncStatus, COL_SYNC)
+        SyncStatusCell(tag.syncStatus, COL_SYNC, isRetrying = isRetrying)
 
         // Mark — own column
         DCell(
@@ -502,11 +542,11 @@ private fun DCell(
 }
 
 @Composable
-private fun SyncStatusCell(status: SyncStatus, colWidth: Dp) {
-    val (dotColor, label) = when (status) {
-        SyncStatus.SYNCED  -> Color(0xFF2E7D32) to "Synced"
-        SyncStatus.PENDING,
-        SyncStatus.FAILED  -> Color(0xFF9E9E9E) to "Pending"
+private fun SyncStatusCell(status: SyncStatus, colWidth: Dp, isRetrying: Boolean = false) {
+    val (dotColor, label) = when {
+        isRetrying             -> Color(0xFF1565C0) to "Retrying…"
+        status == SyncStatus.SYNCED -> Color(0xFF2E7D32) to "Synced"
+        else                   -> Color(0xFF9E9E9E) to "Pending"
     }
     Box(
         modifier = Modifier
@@ -517,7 +557,15 @@ private fun SyncStatusCell(status: SyncStatus, colWidth: Dp) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(modifier = Modifier.size(8.dp).background(dotColor, CircleShape))
+            if (isRetrying) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(8.dp),
+                    color = dotColor,
+                    strokeWidth = 1.5.dp
+                )
+            } else {
+                Box(modifier = Modifier.size(8.dp).background(dotColor, CircleShape))
+            }
             Text(
                 text       = label,
                 fontSize   = 9.sp,

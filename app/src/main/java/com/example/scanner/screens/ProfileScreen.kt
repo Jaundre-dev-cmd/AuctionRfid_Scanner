@@ -2,6 +2,7 @@ package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -11,9 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +85,8 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(24.dp)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (isLoading) {
                     Box(
@@ -97,6 +101,51 @@ fun ProfileScreen(
                     when (val result = profileResult) {
                         is SessionManager.ProfileResult.Success -> {
                             val p = result.profile
+                            
+                            Spacer(modifier = Modifier.height(12.dp))
+                            
+                            Surface(
+                                modifier = Modifier
+                                    .size(80.dp)
+                                    .clip(CircleShape),
+                                color = LoginAccent.copy(alpha = 0.15f)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Icon(
+                                        Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = LoginAccent,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                }
+                            }
+                            
+                            Spacer(modifier = Modifier.height(20.dp))
+                            
+                            Text(
+                                p.displayName(),
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LoginTextPrimary,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                            
+                            Spacer(modifier = Modifier.height(4.dp))
+                            
+                            p.email?.takeIf { it.isNotBlank() }?.let { email ->
+                                Text(
+                                    email,
+                                    fontSize = 14.sp,
+                                    color = LoginTextSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                            
+                            Spacer(modifier = Modifier.height(32.dp))
+                            
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
@@ -104,32 +153,11 @@ fun ProfileScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(20.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = LoginAccent,
-                                            modifier = Modifier.size(40.dp)
-                                        )
-                                        Text(
-                                            p.displayName(),
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = LoginTextPrimary
-                                        )
-                                    }
-                                    HorizontalDivider(color = LoginAccent.copy(alpha = 0.3f))
-                                    DetailRow("Name", p.displayName())
+                                    ProfileInfoItem("Name", p.displayName())
                                     p.email?.takeIf { it.isNotBlank() }?.let { email ->
-                                        DetailRow("Email", email)
-                                    }
-                                    p.id?.let { id ->
-                                        DetailRow("ID", id.toString())
+                                        ProfileInfoItem("Email", email)
                                     }
                                 }
                             }
@@ -170,7 +198,7 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(32.dp))
 
-                    OutlinedButton(
+                    Button(
                         onClick = {
                             sessionManager.logout()
                             scope.launch {
@@ -183,10 +211,7 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = LoginAccent
-                        ),
-                        border = BorderStroke(1.dp, LoginAccent),
+                        colors = ButtonDefaults.buttonColors(containerColor = LoginAccent),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
@@ -202,18 +227,23 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
-    Column {
+private fun ProfileInfoItem(label: String, value: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Text(
             label,
-            fontSize = 11.sp,
-            color = LoginTextSecondary
+            fontSize = 12.sp,
+            color = LoginTextSecondary,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.5.sp
         )
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             value,
-            fontSize = 15.sp,
-            color = LoginTextPrimary,
-            modifier = Modifier.padding(top = 2.dp)
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = LoginTextPrimary
         )
     }
 }

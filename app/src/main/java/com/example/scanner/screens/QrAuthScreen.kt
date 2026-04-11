@@ -80,6 +80,16 @@ fun QrAuthScreen(
 ) {
     var state by remember { mutableStateOf<QrAuthState>(QrAuthState.Loading) }
     var retryTrigger by remember { mutableIntStateOf(0) }
+    // Separate flag so navigation fires independently of the state change that drives the UI.
+    // Setting state = Approved restarts LaunchedEffect(state), which would cancel the delay+navigate
+    // coroutine if they shared the same effect. This flag is only ever flipped once per session.
+    var navigateHome by remember { mutableStateOf(false) }
+
+    LaunchedEffect(navigateHome) {
+        if (!navigateHome) return@LaunchedEffect
+        delay(800)
+        onLoginSuccess()
+    }
 
     LaunchedEffect(retryTrigger) {
         state = QrAuthState.Loading
@@ -125,9 +135,11 @@ fun QrAuthScreen(
                                     name = body.user?.name,
                                     userId = body.user?.id
                                 )
+                                // Show success UI first, then trigger navigation via the
+                                // separate LaunchedEffect so the delay isn't cancelled by
+                                // this effect restarting when state changes.
                                 state = QrAuthState.Approved
-                                delay(1200)
-                                onLoginSuccess()
+                                navigateHome = true
                             } else {
                                 state = QrAuthState.Error("Approved but no token received")
                             }
