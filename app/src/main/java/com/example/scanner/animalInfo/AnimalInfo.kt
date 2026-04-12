@@ -6,12 +6,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
@@ -21,18 +20,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
@@ -69,61 +60,28 @@ fun AddTagDialog(
     var selectedSex by remember { mutableStateOf(prefillSex) }
     var selectedAge by remember { mutableStateOf(prefillDob) }
     var selectedPregnant by remember { mutableStateOf(prefillPregnant) }
-    var dobText by remember {
-        mutableStateOf(prefillDob?.let { iso ->
-            runCatching {
-                val parts = iso.split("-")
-                "${parts[0].takeLast(2)}/${parts[1]}/${parts[2]}"
-            }.getOrDefault("")
-        } ?: "")
-    }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+
     val scrollState = rememberScrollState()
-    val coroutineScope = rememberCoroutineScope()
 
-    val tagFocusRequester    = remember { FocusRequester() }
-    val weightFocusRequester = remember { FocusRequester() }
-    val dobFocusRequester    = remember { FocusRequester() }
-
-    val density = LocalDensity.current
-    val weightScrollPx = remember(density) { with(density) { 120.dp.roundToPx() } }
-    val dobScrollPx    = remember(density) { with(density) { 240.dp.roundToPx() } }
+    // Which field the custom keyboard is typing into
+    var activeField by remember { mutableStateOf<String?>(null) }
 
     val isRescan = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
     if (!isRescan) {
         LaunchedEffect(Unit) {
-            delay(150)
-            tagFocusRequester.requestFocus()
+            activeField = "tag"
         }
     }
 
     LaunchedEffect(selectedSex) {
         if (selectedSex == "F") {
-            delay(250)
+            kotlinx.coroutines.delay(250)
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
 
-    fun focusNext(requester: FocusRequester) = requester.requestFocus()
-
-    fun parseDob(text: String): String? {
-        val digits = text.filter { it.isDigit() }
-        if (digits.length != 6) return null
-        val yy = digits.substring(0, 2)
-        val mm = digits.substring(2, 4).toIntOrNull() ?: return null
-        val dd = digits.substring(4, 6).toIntOrNull() ?: return null
-        if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null
-        return "20$yy-%02d-%02d".format(mm, dd)
-    }
-
-    fun dismissKeyboard() {
-        focusManager.clearFocus()
-        keyboardController?.hide()
-    }
-
     fun save() {
-        dismissKeyboard()
+        activeField = null
         onSave(
             tagText.trim().ifBlank { null },
             weightText.toDoubleOrNull()?.takeIf { it > 0.0 },
@@ -139,9 +97,7 @@ fun AddTagDialog(
             .background(MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
+            modifier = Modifier.fillMaxSize()
         ) {
             // ── Top bar ──────────────────────────────────────────────────────
             Row(
@@ -150,7 +106,7 @@ fun AddTagDialog(
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { dismissKeyboard(); onDismiss() }) {
+                IconButton(onClick = { activeField = null; onDismiss() }) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF424242))
                 }
             }
@@ -165,62 +121,192 @@ fun AddTagDialog(
                     .padding(top = 24.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(28.dp)
             ) {
-                // 1. Tag Number + Weight side by side
+                // 1. Tag Number + Weight side by side — custom input fields
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedTextField(
+                    // Tag field
+                    CustomInputField(
                         value = tagText,
-                        onValueChange = { tagText = it },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Text,
-                            imeAction = ImeAction.Next
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onNext = { focusNext(weightFocusRequester) }
-                        ),
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(tagFocusRequester),
-                        label = { Text("Tag", fontSize = 13.sp) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Primary,
-                            unfocusedBorderColor = Color(0xFFDDDDDD),
-                            focusedLabelColor = Primary,
-                            unfocusedLabelColor = TextSecondary
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp)
+                        label = "Tag",
+                        isActive = activeField == "tag",
+                        onClick = { activeField = "tag" },
+                        modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    // Weight field
+                    CustomInputField(
                         value = weightText,
-                        onValueChange = { weightText = it },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { dismissKeyboard() }
-                        ),
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(weightFocusRequester),
-                        label = { Text("Weight kg", fontSize = 13.sp) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Primary,
-                            unfocusedBorderColor = Color(0xFFDDDDDD),
-                            focusedLabelColor = Primary,
-                            unfocusedLabelColor = TextSecondary
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp)
+                        label = "Weight kg",
+                        isActive = activeField == "weight",
+                        onClick = { activeField = "weight" },
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
-                // 2. Age Category
+                // 2. Sex
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sex", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val maleSelected = selectedSex == "M"
+                        Card(
+                            onClick = {
+                                selectedSex = if (maleSelected) null else "M"
+                                selectedPregnant = null
+                            },
+                            modifier = Modifier.weight(1f).height(64.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (maleSelected) Primary else Color(0xFFECECEC)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = if (maleSelected) 4.dp else 0.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("♂", fontSize = 20.sp, color = if (maleSelected) Color.White else Color(0xFF666666))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "Male", fontSize = 14.sp,
+                                    fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (maleSelected) Color.White else Color(0xFF666666)
+                                )
+                            }
+                        }
+                        val femaleSelected = selectedSex == "F"
+                        Card(
+                            onClick = {
+                                if (femaleSelected) {
+                                    selectedSex = null
+                                    selectedPregnant = null
+                                } else {
+                                    selectedSex = "F"
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(64.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (femaleSelected) Color(0xFFE91E63) else Color(0xFFECECEC)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = if (femaleSelected) 4.dp else 0.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("♀", fontSize = 20.sp, color = if (femaleSelected) Color.White else Color(0xFF666666))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "Female", fontSize = 14.sp,
+                                    fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (femaleSelected) Color.White else Color(0xFF666666)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Pregnancy — slides in directly below Sex when Female is selected
+                AnimatedVisibility(
+                    visible = selectedSex == "F",
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    val pregYes = selectedPregnant == true
+                    val pregNo  = selectedPregnant == false
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp, 16.dp)
+                                    .background(Color(0xFFC2185B), RoundedCornerShape(2.dp))
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                "Pregnancy Status",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFC2185B)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Card(
+                                onClick = { selectedPregnant = if (pregYes) null else true },
+                                modifier = Modifier.weight(1f).height(60.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (pregYes) Color(0xFFE8F5E9) else Color(0xFFFAFAFA)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                border = if (pregYes)
+                                    androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF2E7D32))
+                                else
+                                    androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                                elevation = CardDefaults.cardElevation(defaultElevation = if (pregYes) 4.dp else 0.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = if (pregYes) Color(0xFF2E7D32) else Color(0xFFBDBDBD),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        "Pregnant",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (pregYes) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (pregYes) Color(0xFF2E7D32) else Color(0xFF757575)
+                                    )
+                                }
+                            }
+                            Card(
+                                onClick = { selectedPregnant = if (pregNo) null else false },
+                                modifier = Modifier.weight(1f).height(60.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (pregNo) Color(0xFFFFF3E0) else Color(0xFFFAFAFA)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                border = if (pregNo)
+                                    androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFE65100))
+                                else
+                                    androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                                elevation = CardDefaults.cardElevation(defaultElevation = if (pregNo) 4.dp else 0.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Cancel,
+                                        contentDescription = null,
+                                        tint = if (pregNo) Color(0xFFE65100) else Color(0xFFBDBDBD),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        "Not Pregnant",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (pregNo) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (pregNo) Color(0xFFE65100) else Color(0xFF757575)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Age Category
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Age Category", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Row(
@@ -250,190 +336,114 @@ fun AddTagDialog(
                         }
                     }
                 }
+            }
 
-                // 3. Sex
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Sex", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val maleSelected = selectedSex == "M"
-                        val maleColor = Primary
-                        Card(
-                            onClick = {
-                                selectedSex = if (maleSelected) null else "M"
-                                selectedPregnant = null
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (maleSelected) maleColor else Color(0xFFECECEC)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            elevation = CardDefaults.cardElevation(defaultElevation = if (maleSelected) 4.dp else 0.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text("♂", fontSize = 32.sp, color = if (maleSelected) Color.White else Color(0xFF666666))
-                                Text(
-                                    "Male", fontSize = 14.sp,
-                                    fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (maleSelected) Color.White else Color(0xFF666666)
-                                )
-                            }
-                        }
-                        val femaleSelected = selectedSex == "F"
-                        val femaleColor = Color(0xFFE91E63)
-                        Card(
-                            onClick = {
-                                if (femaleSelected) {
-                                    selectedSex = null
-                                    selectedPregnant = null
-                                } else {
-                                    selectedSex = "F"
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (femaleSelected) femaleColor else Color(0xFFECECEC)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            elevation = CardDefaults.cardElevation(defaultElevation = if (femaleSelected) 4.dp else 0.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text("♀", fontSize = 32.sp, color = if (femaleSelected) Color.White else Color(0xFF666666))
-                                Text(
-                                    "Female", fontSize = 14.sp,
-                                    fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (femaleSelected) Color.White else Color(0xFF666666)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 4. Pregnancy — slides in when Female is selected
-                AnimatedVisibility(
-                    visible = selectedSex == "F",
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+            // ── Bottom action bar — hidden when keyboard is active ────────────
+            if (activeField == null) {
+                HorizontalDivider(color = Color(0xFFEEEEEE))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val pregYes = selectedPregnant == true
-                    val pregNo  = selectedPregnant == false
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(4.dp, 18.dp)
-                                    .background(Color(0xFFC2185B), RoundedCornerShape(2.dp))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                "Pregnancy Status",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFC2185B)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Card(
-                                onClick = { selectedPregnant = if (pregYes) null else true },
-                                modifier = Modifier.weight(1f).height(90.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (pregYes) Color(0xFFE8F5E9) else Color(0xFFFAFAFA)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = if (pregYes)
-                                    androidx.compose.foundation.BorderStroke(2.dp, Color(0xFF2E7D32))
-                                else
-                                    androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
-                                elevation = CardDefaults.cardElevation(defaultElevation = if (pregYes) 4.dp else 0.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = if (pregYes) Color(0xFF2E7D32) else Color(0xFFBDBDBD),
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        "Pregnant",
-                                        fontSize = 13.sp,
-                                        fontWeight = if (pregYes) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (pregYes) Color(0xFF2E7D32) else Color(0xFF757575)
-                                    )
-                                }
-                            }
-                            Card(
-                                onClick = { selectedPregnant = if (pregNo) null else false },
-                                modifier = Modifier.weight(1f).height(90.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (pregNo) Color(0xFFFFF3E0) else Color(0xFFFAFAFA)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = if (pregNo)
-                                    androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFE65100))
-                                else
-                                    androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
-                                elevation = CardDefaults.cardElevation(defaultElevation = if (pregNo) 4.dp else 0.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.Cancel,
-                                        contentDescription = null,
-                                        tint = if (pregNo) Color(0xFFE65100) else Color(0xFFBDBDBD),
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        "Not Pregnant",
-                                        fontSize = 13.sp,
-                                        fontWeight = if (pregNo) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (pregNo) Color(0xFFE65100) else Color(0xFF757575)
-                                    )
-                                }
-                            }
-                        }
+                    TextButton(onClick = { onDismiss() }) {
+                        Text("Cancel", fontSize = 15.sp, color = TextSecondary)
+                    }
+                    Button(
+                        onClick = { save() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(48.dp).widthIn(min = 120.dp)
+                    ) {
+                        Text("Save", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            // ── Bottom action bar ─────────────────────────────────────────────
-            HorizontalDivider(color = Color(0xFFEEEEEE))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { dismissKeyboard(); onDismiss() }) {
-                    Text("Cancel", fontSize = 15.sp, color = TextSecondary)
+            // ── Custom keyboard ─────────────────────────────────────────────
+            CustomKeyboard(
+                visible = activeField != null,
+                mode = if (activeField == "weight") KeyboardMode.NUMERIC else KeyboardMode.ALPHA,
+                onKeyPress = { key ->
+                    when (activeField) {
+                        "tag" -> tagText += key
+                        "weight" -> {
+                            if (key == "." && weightText.contains(".")) return@CustomKeyboard
+                            weightText += key
+                        }
+                    }
+                },
+                onBackspace = {
+                    when (activeField) {
+                        "tag" -> if (tagText.isNotEmpty()) tagText = tagText.dropLast(1)
+                        "weight" -> if (weightText.isNotEmpty()) weightText = weightText.dropLast(1)
+                    }
+                },
+                onDone = {
+                    when (activeField) {
+                        "tag" -> activeField = "weight"
+                        "weight" -> activeField = null
+                    }
                 }
-                Button(
-                    onClick = { save() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(48.dp).widthIn(min = 120.dp)
-                ) {
-                    Text("Save", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomInputField(
+    value: String,
+    label: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.5.sp,
+            color = if (isActive) Primary else TextSecondary,
+            modifier = Modifier.padding(bottom = 6.dp, start = 2.dp)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .border(
+                    width = if (isActive) 2.dp else 1.dp,
+                    color = if (isActive) Primary else Color(0xFFDDDDDD),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .background(
+                    if (isActive) Color(0xFFF5F9FF) else Color.White,
+                    RoundedCornerShape(10.dp)
+                )
+                .clickable { onClick() }
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = value,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Normal,
+                color = TextPrimary
+            )
+            // Blinking cursor effect when active and field is empty or has text
+            if (isActive) {
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = if (value.isEmpty()) 0.dp
+                            else (value.length * 9.5).dp
+                        )
+                        .width(1.5.dp)
+                        .height(22.dp)
+                        .background(Primary)
+                )
             }
         }
     }

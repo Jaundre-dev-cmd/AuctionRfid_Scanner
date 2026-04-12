@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 20
+private const val DB_VERSION = 22
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -29,7 +29,8 @@ data class KnownRfidTag(
     val visualTagNumber: String?,
     val weight: Double?,
     val firstScannedAt: Long,
-    val lastScannedAt: Long
+    val lastScannedAt: Long,
+    val userEmail: String? = null
 )
 
 /** A pending scan waiting to be retried — holds the serialised API payload. */
@@ -53,7 +54,10 @@ data class ScanSession(
     val name: String,
     val createdAt: Long,
     val scanCount: Int,
-    val vaccineName: String? = null
+    val vaccineName: String? = null,
+    val userEmail: String? = null,
+    val personName: String? = null,
+    val farmName: String? = null
 )
 
 /**
@@ -86,7 +90,10 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                vaccine_name TEXT
+                vaccine_name TEXT,
+                user_email TEXT,
+                person_name TEXT,
+                farm_name TEXT
             )
             """.trimIndent()
         )
@@ -137,11 +144,13 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         db.execSQL(
             """
             CREATE TABLE $TABLE_RFID_TAGS (
-                tag_id TEXT PRIMARY KEY,
+                tag_id TEXT NOT NULL,
                 visual_tag_number TEXT,
                 weight REAL,
                 first_scanned_at INTEGER NOT NULL,
-                last_scanned_at INTEGER NOT NULL
+                last_scanned_at INTEGER NOT NULL,
+                user_email TEXT NOT NULL DEFAULT 'unknown',
+                PRIMARY KEY (tag_id, user_email)
             )
             """.trimIndent()
         )
@@ -446,6 +455,49 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             )
             db.execSQL("DROP TABLE IF EXISTS ${TABLE_FARMS}_old")
         }
+        if (oldVersion < 21) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SESSIONS ADD COLUMN user_email TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SESSIONS ADD COLUMN person_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SESSIONS ADD COLUMN farm_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 22) {
+            // Rebuild rfid_tags with composite PK (tag_id, user_email) so each user
+            // has their own "known tag" registry. Old data is preserved with email='unknown'.
+            db.execSQL("DROP TABLE IF EXISTS ${TABLE_RFID_TAGS}_old")
+            db.execSQL("ALTER TABLE $TABLE_RFID_TAGS RENAME TO ${TABLE_RFID_TAGS}_old")
+            db.execSQL(
+                """
+                CREATE TABLE $TABLE_RFID_TAGS (
+                    tag_id TEXT NOT NULL,
+                    visual_tag_number TEXT,
+                    weight REAL,
+                    first_scanned_at INTEGER NOT NULL,
+                    last_scanned_at INTEGER NOT NULL,
+                    user_email TEXT NOT NULL DEFAULT 'unknown',
+                    PRIMARY KEY (tag_id, user_email)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO $TABLE_RFID_TAGS (tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at, user_email)
+                SELECT tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at, 'unknown' FROM ${TABLE_RFID_TAGS}_old
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE IF EXISTS ${TABLE_RFID_TAGS}_old")
+        }
     }
 
     /**
@@ -461,13 +513,22 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      * Creates a new session immediately and returns its ID.
      * Used for auto-save: a session is created on the first scan, then scans are inserted one by one.
      */
-    fun createSession(name: String, vaccineName: String? = null): String {
+    fun createSession(
+        name: String,
+        vaccineName: String? = null,
+        userEmail: String? = null,
+        personName: String? = null,
+        farmName: String? = null
+    ): String {
         val sessionId = UUID.randomUUID().toString()
         writableDatabase.insert(TABLE_SESSIONS, null, ContentValues().apply {
             put("id", sessionId)
             put("name", name)
             put("created_at", System.currentTimeMillis())
             if (vaccineName != null) put("vaccine_name", vaccineName) else putNull("vaccine_name")
+            if (userEmail != null) put("user_email", userEmail) else putNull("user_email")
+            if (personName != null) put("person_name", personName) else putNull("person_name")
+            if (farmName != null) put("farm_name", farmName) else putNull("farm_name")
         })
         return sessionId
     }
@@ -625,24 +686,30 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         }
     }
 
-    /** All sessions, newest first. */
-    fun getAllSessionsNewestFirst(): List<ScanSession> {
+    /** All sessions, newest first. When [userEmail] is provided, only that user's sessions are returned. */
+    fun getAllSessionsNewestFirst(userEmail: String? = null): List<ScanSession> {
         val result = mutableListOf<ScanSession>()
+        val whereClause = if (userEmail != null) "WHERE s.user_email = ?" else ""
+        val args = if (userEmail != null) arrayOf(userEmail) else null
         readableDatabase.rawQuery(
             """
-            SELECT s.id, s.name, s.created_at, s.vaccine_name, COUNT(c.id) AS cnt
+            SELECT s.id, s.name, s.created_at, s.vaccine_name, s.user_email, s.person_name, s.farm_name, COUNT(c.id) AS cnt
             FROM $TABLE_SESSIONS s
             LEFT JOIN $TABLE_SCANS c ON c.session_id = s.id
+            $whereClause
             GROUP BY s.id
             ORDER BY s.created_at DESC
             """.trimIndent(),
-            null
+            args
         ).use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow("id")
             val nameIdx = cursor.getColumnIndexOrThrow("name")
             val createdIdx = cursor.getColumnIndexOrThrow("created_at")
             val cntIdx = cursor.getColumnIndexOrThrow("cnt")
             val vaccineIdx = cursor.getColumnIndex("vaccine_name")
+            val emailIdx = cursor.getColumnIndex("user_email")
+            val personIdx = cursor.getColumnIndex("person_name")
+            val farmIdx = cursor.getColumnIndex("farm_name")
             while (cursor.moveToNext()) {
                 result.add(
                     ScanSession(
@@ -650,7 +717,10 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         name = cursor.getString(nameIdx),
                         createdAt = cursor.getLong(createdIdx),
                         scanCount = cursor.getInt(cntIdx),
-                        vaccineName = if (vaccineIdx < 0 || cursor.isNull(vaccineIdx)) null else cursor.getString(vaccineIdx)
+                        vaccineName = if (vaccineIdx < 0 || cursor.isNull(vaccineIdx)) null else cursor.getString(vaccineIdx),
+                        userEmail = if (emailIdx < 0 || cursor.isNull(emailIdx)) null else cursor.getString(emailIdx),
+                        personName = if (personIdx < 0 || cursor.isNull(personIdx)) null else cursor.getString(personIdx),
+                        farmName = if (farmIdx < 0 || cursor.isNull(farmIdx)) null else cursor.getString(farmIdx)
                     )
                 )
             }
@@ -765,10 +835,11 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      * All scans across every session, newest first — with session context (date, vaccine).
      * Used by the combined "My Scans" table view.
      */
-    fun getAllScansFlat(): List<ScanTableRow> {
+    fun getAllScansFlat(userEmail: String? = null): List<ScanTableRow> {
         val result = mutableListOf<ScanTableRow>()
-        // Pre-load all mark names so we can resolve them without extra queries per row
         val markNames = getAllMarkNames()
+        val whereClause = if (userEmail != null) "WHERE s.user_email = ?" else ""
+        val args = if (userEmail != null) arrayOf(userEmail) else null
         readableDatabase.rawQuery(
             """
             SELECT
@@ -781,9 +852,10 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 s.vaccine_name AS sess_vaccine
             FROM $TABLE_SCANS c
             JOIN $TABLE_SESSIONS s ON s.id = c.session_id
+            $whereClause
             ORDER BY c.timestamp DESC
             """.trimIndent(),
-            null
+            args
         ).use { cursor ->
             val idIdx          = cursor.getColumnIndexOrThrow("id")
             val tagIdx         = cursor.getColumnIndexOrThrow("tag_id")
@@ -847,24 +919,28 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      * Look up a tag in the master RFID registry by its electronic ID.
      * Returns null if this tag has never been saved before (first-time scan).
      */
-    fun findRfidTag(tagId: String): KnownRfidTag? {
+    fun findRfidTag(tagId: String, userEmail: String? = null): KnownRfidTag? {
+        val whereClause = if (userEmail != null) "WHERE tag_id = ? AND user_email = ?" else "WHERE tag_id = ?"
+        val args = if (userEmail != null) arrayOf(tagId, userEmail) else arrayOf(tagId)
         readableDatabase.rawQuery(
             """
-            SELECT tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at
+            SELECT tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at, user_email
             FROM $TABLE_RFID_TAGS
-            WHERE tag_id = ?
+            $whereClause
             """.trimIndent(),
-            arrayOf(tagId)
+            args
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             val visualIdx  = cursor.getColumnIndex("visual_tag_number")
             val weightIdx  = cursor.getColumnIndex("weight")
+            val emailIdx   = cursor.getColumnIndex("user_email")
             return KnownRfidTag(
                 tagId          = cursor.getString(cursor.getColumnIndexOrThrow("tag_id")),
                 visualTagNumber = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx),
                 weight         = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx),
                 firstScannedAt = cursor.getLong(cursor.getColumnIndexOrThrow("first_scanned_at")),
-                lastScannedAt  = cursor.getLong(cursor.getColumnIndexOrThrow("last_scanned_at"))
+                lastScannedAt  = cursor.getLong(cursor.getColumnIndexOrThrow("last_scanned_at")),
+                userEmail      = if (emailIdx < 0 || cursor.isNull(emailIdx)) null else cursor.getString(emailIdx)
             )
         }
     }
@@ -878,29 +954,26 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      *   (e.g. Add Tag + Weight In). Null means "not captured this time", not "clear the value".
      * The buffer [scans] table is handled separately and may contain many rows per tag_id.
      */
-    fun upsertRfidTag(tagId: String, visualTagNumber: String?, weight: Double?, timestamp: Long) {
+    fun upsertRfidTag(tagId: String, visualTagNumber: String?, weight: Double?, timestamp: Long, userEmail: String = "unknown") {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            // Insert the row only if it does not exist yet (preserves first_scanned_at).
             val insertValues = ContentValues().apply {
                 put("tag_id", tagId)
                 if (visualTagNumber != null) put("visual_tag_number", visualTagNumber) else putNull("visual_tag_number")
                 if (weight != null) put("weight", weight) else putNull("weight")
                 put("first_scanned_at", timestamp)
                 put("last_scanned_at", timestamp)
+                put("user_email", userEmail)
             }
             db.insertWithOnConflict(TABLE_RFID_TAGS, null, insertValues, SQLiteDatabase.CONFLICT_IGNORE)
 
-            // Update mutable fields — but only overwrite weight and visual_tag_number when
-            // the caller supplies a real value. A null here means "this scan didn't capture
-            // this field", so we leave whatever was stored by a previous scan mode intact.
             val updateValues = ContentValues().apply {
                 if (visualTagNumber != null) put("visual_tag_number", visualTagNumber)
                 if (weight != null) put("weight", weight)
                 put("last_scanned_at", timestamp)
             }
-            db.update(TABLE_RFID_TAGS, updateValues, "tag_id = ?", arrayOf(tagId))
+            db.update(TABLE_RFID_TAGS, updateValues, "tag_id = ? AND user_email = ?", arrayOf(tagId, userEmail))
 
             db.setTransactionSuccessful()
         } finally {

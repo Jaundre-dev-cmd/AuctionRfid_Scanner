@@ -36,7 +36,10 @@ class ScanSyncManager(
     private val groupsActive: MutableState<Boolean>,
     private val activeSessionId: MutableState<String?>,
     private val isNetworkConnected: MutableState<Boolean>,
-    private val onSessionsChanged: () -> Unit
+    private val onSessionsChanged: () -> Unit,
+    private val selectedPersonName: MutableState<String?>,
+    private val selectedFarmName: MutableState<String?>,
+    private val getUserEmail: () -> String?
 ) {
 
     private val retryGson = com.google.gson.GsonBuilder()
@@ -155,8 +158,15 @@ class ScanSyncManager(
                     val sessId = activeSessionId.value ?: run {
                         val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
                             .format(java.util.Date())
+                        val email = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
                         withContext(Dispatchers.IO) {
-                            db.createSession(name, vaccineName = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null)
+                            db.createSession(
+                                name = name,
+                                vaccineName = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
+                                userEmail = email,
+                                personName = selectedPersonName.value,
+                                farmName = selectedFarmName.value
+                            )
                         }.also { activeSessionId.value = it }
                     }
                     withContext(Dispatchers.IO) {
@@ -172,7 +182,8 @@ class ScanSyncManager(
                                 tagId           = tag.tagId,
                                 visualTagNumber = tag.visualTagNumber,
                                 weight          = tag.weight,
-                                timestamp       = tag.timestamp
+                                timestamp       = tag.timestamp,
+                                userEmail       = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
                             )
                         } catch (e: Exception) {
                             Log.e(TAG, "syncTagImmediately: DB write failed for tag=${tag.tagId}", e)

@@ -73,7 +73,6 @@ import vet.buffalo.scanner.screens.MyPersonsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
-import vet.buffalo.scanner.screens.AddTagDialog
 import vet.buffalo.scanner.screens.QrAuthScreen
 import vet.buffalo.scanner.screens.SettingsScreen
 import vet.buffalo.scanner.screens.WeightInScreen
@@ -251,7 +250,10 @@ class MainActivity : ComponentActivity() {
             groupsActive       = groupsActive,
             activeSessionId    = activeSessionId,
             isNetworkConnected = isNetworkConnected,
-            onSessionsChanged  = { refreshSavedSessions() }
+            onSessionsChanged  = { refreshSavedSessions() },
+            selectedPersonName = selectedPersonName,
+            selectedFarmName   = selectedFarmName,
+            getUserEmail       = { SessionManager(this).getEmail() }
         )
         scanSyncManager.startSyncRetryLoop()
         updateNetworkState()
@@ -321,7 +323,8 @@ class MainActivity : ComponentActivity() {
                 val homeSelectedFunctions = remember { mutableStateOf(setOf<AppSection>()) }
                 // Functions pending farm selection — set when user taps Start, consumed after farm is picked
                 var pendingFunctions by remember { mutableStateOf(setOf<AppSection>()) }
-                // Sync Weight In / Add Tag / DOB active states so addTag() can check them
+                // Sync Weight In / Add Tag / DOB active states so addTag() can check them.
+                // SideEffect runs every recomposition — keeps class-level flags in lockstep.
                 SideEffect {
                     val inScanScreen = selectedSection == AppSection.VACCINATION
                     weightInActive.value = AppSection.WEIGHT_IN in activeFunctions && inScanScreen
@@ -917,9 +920,10 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = {
                                     val stillLoggedIn = sessionManager.isLoggedIn()
                                     userLoggedIn = stillLoggedIn
-                                    // If user logged out, show the login screen; otherwise just close profile
                                     if (!stillLoggedIn) {
                                         showLoginScreen = true
+                                        scannedTags.clear()
+                                        activeSessionId.value = null
                                     } else {
                                         showLoginScreen = false
                                     }
@@ -1004,10 +1008,11 @@ class MainActivity : ComponentActivity() {
     /** Loads all sessions, the combined flat scan list, and the animals list for My Scans. */
     fun refreshSavedSessions() {
         if (::scanDb.isInitialized) {
+            val email = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this)
             savedSessionsForDisplay.clear()
-            savedSessionsForDisplay.addAll(scanDb.getAllSessionsNewestFirst())
+            savedSessionsForDisplay.addAll(scanDb.getAllSessionsNewestFirst(email))
             allScansFlat.clear()
-            allScansFlat.addAll(scanDb.getAllScansFlat())
+            allScansFlat.addAll(scanDb.getAllScansFlat(email))
             animalsForDisplay.clear()
             animalsForDisplay.addAll(scanDb.getAllAnimals())
         }
@@ -1207,7 +1212,7 @@ class MainActivity : ComponentActivity() {
             val existing = scannedTags.removeAt(existingIdx)
             scannedTags.add(0, existing)
             vibrateOnScan()
-            if ((addTagModeActive.value || weightInActive.value) && pendingAddTagId.value == null) {
+            if (pendingAddTagId.value == null) {
                 pendingAddTagId.value = existing.id
             }
             Toast.makeText(this, "Re-scanned — tap to update", Toast.LENGTH_SHORT).show()
@@ -1253,11 +1258,10 @@ class MainActivity : ComponentActivity() {
             Log.w(TAG_LOCATION, "addTag: skipping location — permission denied")
         }
 
-        // ── 2. Look up previous data for this tag (cross-session) ────────────
-        // Wrapped in try-catch: if the rfid_tags table doesn't exist or throws for any
-        // reason, we fall back to treating it as a brand-new tag and continue normally.
+        // ── 2. Look up previous data for this tag (cross-session, current user only) ──
+        val currentEmail = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this)
         val knownTag = if (::scanDb.isInitialized) {
-            try { scanDb.findRfidTag(t) } catch (e: Exception) {
+            try { scanDb.findRfidTag(t, currentEmail) } catch (e: Exception) {
                 Log.e(TAG_LOCATION, "addTag: rfid_tags lookup failed — treating as new tag", e)
                 null
             }
@@ -1296,10 +1300,11 @@ class MainActivity : ComponentActivity() {
 
         scannedTags.add(0, newTag)
 
-        // Every scan — whether new or previously seen — goes through the same flow.
-        // WeightIn/AddTag dialogs still trigger normally; regular scans sync immediately.
+        // Always open the tag entry dialog when on the scan screen so the user can
+        // review/fill in tag details. If AddTag or WeightIn mode is active the dialog
+        // will have the corresponding fields; otherwise it still lets the user confirm.
         when {
-            (addTagModeActive.value || weightInActive.value) && pendingAddTagId.value == null -> {
+            pendingAddTagId.value == null -> {
                 pendingAddTagId.value = newTag.id
             }
             else -> {
