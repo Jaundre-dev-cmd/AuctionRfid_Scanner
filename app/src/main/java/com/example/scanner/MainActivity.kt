@@ -65,6 +65,7 @@ import vet.buffalo.scanner.data.KnownRfidTag
 import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.data.ScanExporter
 import vet.buffalo.scanner.data.ScanSession
+import vet.buffalo.scanner.animalInfo.AddTagDialog
 import vet.buffalo.scanner.screens.LoginScreen
 import vet.buffalo.scanner.screens.ProfileScreen
 import vet.buffalo.scanner.screens.MyScansScreen

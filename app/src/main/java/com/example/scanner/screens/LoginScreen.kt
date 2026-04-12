@@ -136,12 +136,12 @@ fun LoginScreen(
                     contentDescription = "Buffalo Analytics logo",
                     modifier = Modifier
                         .size(260.dp)
-                        .offset(y = (-50).dp),
+                        .padding(top = 8.dp),
                     contentScale = ContentScale.Fit
                 )
                 Box(
                     modifier = Modifier
-                        .offset(y = (-110).dp)
+                        .offset(y = (-60).dp)
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
@@ -165,10 +165,9 @@ fun LoginScreen(
                     fontSize = 11.sp,
                     color = LoginTextSecondary,
                     letterSpacing = 1.5.sp,
-                    modifier = Modifier.offset(y = (-106).dp)
+                    modifier = Modifier.offset(y = (-56).dp)
                 )
-
-                Spacer(modifier = Modifier.height((-86).dp))
+                Spacer(modifier = Modifier.height((-32).dp))
 
                 // QR Code login - FIRST
                 OutlinedButton(
