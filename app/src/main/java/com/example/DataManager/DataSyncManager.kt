@@ -1,4 +1,4 @@
-package vet.buffalo.scanner
+package vet.buffalo.scanner.DataManager
 
 import android.content.Context
 import android.util.Log

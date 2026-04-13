@@ -79,6 +79,7 @@ import vet.buffalo.scanner.screens.FarmSelectionScreen
 import vet.buffalo.scanner.screens.FarmSelection
 import vet.buffalo.scanner.screens.HomeMenuScreen
 import vet.buffalo.scanner.screens.TopBarStatusPill
+import vet.buffalo.scanner.DataManager.DataSyncManager
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
 import vet.buffalo.scanner.update.OtaUpdateManager
