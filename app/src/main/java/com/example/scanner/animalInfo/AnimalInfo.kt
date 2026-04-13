@@ -1,6 +1,7 @@
 package vet.buffalo.scanner.animalInfo
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -65,6 +66,7 @@ fun AddTagDialog(
     var selectedAgeLabel by remember { mutableStateOf(dobToAgeLabel(prefillDob)) }
     var calculatedDob by remember { mutableStateOf(prefillDob) }
     var selectedPregnant by remember { mutableStateOf(prefillPregnant) }
+    var showCalendar by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
 
@@ -78,9 +80,26 @@ fun AddTagDialog(
         }
     }
 
+    // Smooth scroll down when pregnancy section appears
     LaunchedEffect(selectedSex) {
         if (selectedSex == "F") {
-            kotlinx.coroutines.delay(250)
+            kotlinx.coroutines.delay(300)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    // Smooth scroll down when an approx age is selected (DOB box appears)
+    LaunchedEffect(calculatedDob) {
+        if (calculatedDob != null) {
+            kotlinx.coroutines.delay(200)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    // Smooth scroll down when calendar opens
+    LaunchedEffect(showCalendar) {
+        if (showCalendar) {
+            kotlinx.coroutines.delay(300)
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
@@ -217,8 +236,8 @@ fun AddTagDialog(
                 // 3. Pregnancy — slides in directly below Sex when Female is selected
                 AnimatedVisibility(
                     visible = selectedSex == "F",
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                    enter = expandVertically(animationSpec = tween(350)) + fadeIn(animationSpec = tween(400)),
+                    exit = shrinkVertically(animationSpec = tween(250)) + fadeOut(animationSpec = tween(200))
                 ) {
                     val pregYes = selectedPregnant == true
                     val pregNo  = selectedPregnant == false
@@ -338,6 +357,7 @@ fun AddTagDialog(
                                             selectedAgeLabel = option.label
                                             calculatedDob = calculateDob(option)
                                         }
+                                        showCalendar = false
                                     }
                                     .border(
                                         width = if (isSelected) 2.dp else 1.dp,
@@ -360,12 +380,76 @@ fun AddTagDialog(
                             }
                         }
                     }
-                    if (calculatedDob != null) {
-                        Text(
-                            "Est. DOB: $calculatedDob",
-                            fontSize = 12.sp,
-                            color = TextSecondary
-                        )
+
+                    // Tappable DOB display — slides in when an approx age is selected
+                    AnimatedVisibility(
+                        visible = calculatedDob != null,
+                        enter = expandVertically(animationSpec = tween(350)) + fadeIn(animationSpec = tween(400)),
+                        exit = shrinkVertically(animationSpec = tween(250)) + fadeOut(animationSpec = tween(200))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showCalendar = !showCalendar
+                                        activeField = null
+                                    }
+                                    .border(
+                                        width = if (showCalendar) 2.dp else 1.dp,
+                                        color = Primary,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .background(
+                                        if (showCalendar) Color(0xFFE8F5F5) else Color(0xFFF5F9FF),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            "Date of Birth",
+                                            fontSize = 11.sp,
+                                            color = TextSecondary
+                                        )
+                                        Text(
+                                            calculatedDob ?: "",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Primary
+                                        )
+                                    }
+                                    Text(
+                                        if (showCalendar) "Close ▲" else "Edit ▼",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Primary
+                                    )
+                                }
+                            }
+
+                            // Inline calendar slides in below the DOB box
+                            AnimatedVisibility(
+                                visible = showCalendar,
+                                enter = expandVertically(animationSpec = tween(350)) + fadeIn(animationSpec = tween(400)),
+                                exit = shrinkVertically(animationSpec = tween(250)) + fadeOut(animationSpec = tween(200))
+                            ) {
+                                CustomCalendar(
+                                    initialDate = calculatedDob,
+                                    onDateSelected = { date ->
+                                        calculatedDob = date
+                                        selectedAgeLabel = dobToAgeLabel(date)
+                                        showCalendar = false
+                                    },
+                                    onDismiss = { showCalendar = false }
+                                )
+                            }
+                        }
                     }
                 }
             }
