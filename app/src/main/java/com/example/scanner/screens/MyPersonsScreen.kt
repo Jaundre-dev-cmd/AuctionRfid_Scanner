@@ -1,6 +1,7 @@
 package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,10 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import vet.buffalo.scanner.animalInfo.CustomKeyboard
+import vet.buffalo.scanner.animalInfo.KeyboardMode
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
@@ -63,47 +67,56 @@ data class PersonsWithFarms(
 @Composable
 fun MyPersonsScreen() {
     val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
 
     var persons by remember { mutableStateOf<List<PersonItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchActive by remember { mutableStateOf(false) }
 
     var selectedPerson by remember { mutableStateOf<PersonItem?>(null) }
     var farms by remember { mutableStateOf<List<FarmItem>>(emptyList()) }
     var allFarmsMap by remember { mutableStateOf<Map<Long, List<FarmItem>>>(emptyMap()) }
+    val scope = rememberCoroutineScope()
+
+    // Always keep system keyboard hidden — custom keyboard only
+    LaunchedEffect(searchActive) { keyboardController?.hide() }
 
     LaunchedEffect(Unit) {
+        // 1. Load from cache first — instant, no network needed
         withContext(Dispatchers.IO) {
             val cachedPersons = scanDb.getCachedPersons()
+            val cachedFarmsMap = scanDb.getAllCachedFarms()
             if (cachedPersons.isNotEmpty()) {
-                val farmsMap = scanDb.getAllCachedFarms()
                 persons = cachedPersons
-                allFarmsMap = farmsMap
-            } else {
-                try {
-                    val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
-                    if (resp.isSuccessful) {
-                        val result = parsePersons(resp.body())
-                        scanDb.cachePersons(result.persons)
-                        scanDb.cacheAllFarms(result.farmsByPersonId)
-                        persons = result.persons
-                        allFarmsMap = result.farmsByPersonId
-                    } else {
-                        errorMsg = "Failed to load (${resp.code()})"
-                    }
-                } catch (e: Exception) {
-                    errorMsg = e.message ?: "Network error"
-                }
+                allFarmsMap = cachedFarmsMap
+                loading = false
             }
-            loading = false
         }
+
+        // 2. Try API to refresh
+        withContext(Dispatchers.IO) {
+            try {
+                val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
+                if (resp.isSuccessful) {
+                    val result = parsePersons(resp.body())
+                    scanDb.cachePersons(result.persons)
+                    scanDb.cacheAllFarms(result.farmsByPersonId)
+                    persons = result.persons
+                    allFarmsMap = result.farmsByPersonId
+                }
+            } catch (_: Exception) {
+                // Offline — cache (even if empty) is the truth; no error needed.
+            }
+        }
+        loading = false
     }
 
     fun loadFarms(person: PersonItem) {
         selectedPerson = person
-        // Instant map lookup — no DB query, no network call
+        searchActive = false
         farms = allFarmsMap[person.id] ?: emptyList()
     }
 
@@ -122,78 +135,109 @@ fun MyPersonsScreen() {
     // ── Persons list ─────────────────────────────────────────────────────────
     val filtered = if (searchQuery.isBlank()) persons else persons.filter {
         it.name.contains(searchQuery, ignoreCase = true) ||
-        (it.email?.contains(searchQuery, ignoreCase = true) == true) ||
-        (it.phone?.contains(searchQuery, ignoreCase = true) == true)
+            (it.email?.contains(searchQuery, ignoreCase = true) == true) ||
+            (it.phone?.contains(searchQuery, ignoreCase = true) == true)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFF5F5F5))
-    ) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            placeholder = { Text("Search persons...", color = TextSecondary) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Primary,
-                unfocusedBorderColor = Color(0xFFDDDDDD),
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White
-            ),
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        when {
-            loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(color = Primary, strokeWidth = 3.dp)
-                        Text("Loading persons...", color = TextSecondary, fontSize = 14.sp)
-                    }
-                }
-            }
-            errorMsg != null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("⚠", fontSize = 36.sp)
-                        Text(errorMsg!!, color = Color(0xFFD32F2F), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-            filtered.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (searchQuery.isBlank()) "No persons found" else "No results for \"$searchQuery\"",
-                        color = TextSecondary,
-                        fontSize = 14.sp
+                .fillMaxSize()
+                .background(Color(0xFFF5F5F5))
+        ) {
+            // Custom search bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .height(50.dp)
+                    .border(
+                        width = if (searchActive) 2.dp else 1.dp,
+                        color = if (searchActive) Primary else Color(0xFFDDDDDD),
+                        shape = RoundedCornerShape(12.dp)
                     )
+                    .background(Color.White, RoundedCornerShape(12.dp))
+                    .clickable {
+                        keyboardController?.hide()
+                        searchActive = true
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = if (searchActive) Primary else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (searchQuery.isEmpty()) {
+                        Text("Search persons...", color = TextSecondary, fontSize = 14.sp)
+                    } else {
+                        Text(searchQuery, color = TextPrimary, fontSize = 14.sp)
+                    }
                 }
             }
-            else -> {
-                Text(
-                    "${filtered.size} person${if (filtered.size != 1) "s" else ""}",
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    color = TextSecondary,
-                    fontSize = 12.sp
-                )
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(filtered) { _, person ->
-                        PersonCard(person, onClick = { loadFarms(person) })
+
+            when {
+                loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator(color = Primary, strokeWidth = 3.dp)
+                            Text("Loading persons...", color = TextSecondary, fontSize = 14.sp)
+                        }
                     }
-                    item { Spacer(modifier = Modifier.height(16.dp)) }
+                }
+                errorMsg != null -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("⚠", fontSize = 36.sp)
+                            Text(errorMsg!!, color = Color(0xFFD32F2F), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+                filtered.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (searchQuery.isBlank()) "No persons found" else "No results for \"$searchQuery\"",
+                            color = TextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        "${filtered.size} person${if (filtered.size != 1) "s" else ""}",
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(filtered) { _, person ->
+                            PersonCard(person, onClick = { loadFarms(person) })
+                        }
+                        item { Spacer(modifier = Modifier.height(16.dp)) }
+                    }
                 }
             }
         }
+
+        // Custom alphanumeric keyboard anchored to the bottom
+        CustomKeyboard(
+            visible = searchActive,
+            mode = KeyboardMode.ALPHA,
+            onKeyPress = { char -> searchQuery += char },
+            onBackspace = { if (searchQuery.isNotEmpty()) searchQuery = searchQuery.dropLast(1) },
+            onDone = { searchActive = false },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 }
 

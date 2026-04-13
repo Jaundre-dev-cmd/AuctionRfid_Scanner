@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 22
+private const val DB_VERSION = 23
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -30,7 +30,10 @@ data class KnownRfidTag(
     val weight: Double?,
     val firstScannedAt: Long,
     val lastScannedAt: Long,
-    val userEmail: String? = null
+    val userEmail: String? = null,
+    val sex: String? = null,
+    val dob: String? = null,
+    val isPregnant: Boolean? = null
 )
 
 /** A pending scan waiting to be retried — holds the serialised API payload. */
@@ -81,7 +84,7 @@ data class AnimalRecord(
  * Local SQLite database. Each "Save scan" creates a new session (file); My Scans lists sessions
  * and opening one shows the scans inside.
  */
-class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(appContext, DB_NAME, null, DB_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -150,6 +153,9 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 first_scanned_at INTEGER NOT NULL,
                 last_scanned_at INTEGER NOT NULL,
                 user_email TEXT NOT NULL DEFAULT 'unknown',
+                sex TEXT,
+                dob TEXT,
+                is_pregnant INTEGER,
                 PRIMARY KEY (tag_id, user_email)
             )
             """.trimIndent()
@@ -497,6 +503,12 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 """.trimIndent()
             )
             db.execSQL("DROP TABLE IF EXISTS ${TABLE_RFID_TAGS}_old")
+        }
+
+        if (oldVersion < 23) {
+            db.execSQL("ALTER TABLE $TABLE_RFID_TAGS ADD COLUMN sex TEXT")
+            db.execSQL("ALTER TABLE $TABLE_RFID_TAGS ADD COLUMN dob TEXT")
+            db.execSQL("ALTER TABLE $TABLE_RFID_TAGS ADD COLUMN is_pregnant INTEGER")
         }
     }
 
@@ -924,23 +936,29 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         val args = if (userEmail != null) arrayOf(tagId, userEmail) else arrayOf(tagId)
         readableDatabase.rawQuery(
             """
-            SELECT tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at, user_email
+            SELECT tag_id, visual_tag_number, weight, first_scanned_at, last_scanned_at, user_email, sex, dob, is_pregnant
             FROM $TABLE_RFID_TAGS
             $whereClause
             """.trimIndent(),
             args
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
-            val visualIdx  = cursor.getColumnIndex("visual_tag_number")
-            val weightIdx  = cursor.getColumnIndex("weight")
-            val emailIdx   = cursor.getColumnIndex("user_email")
+            val visualIdx    = cursor.getColumnIndex("visual_tag_number")
+            val weightIdx    = cursor.getColumnIndex("weight")
+            val emailIdx     = cursor.getColumnIndex("user_email")
+            val sexIdx       = cursor.getColumnIndex("sex")
+            val dobIdx       = cursor.getColumnIndex("dob")
+            val pregnantIdx  = cursor.getColumnIndex("is_pregnant")
             return KnownRfidTag(
-                tagId          = cursor.getString(cursor.getColumnIndexOrThrow("tag_id")),
+                tagId           = cursor.getString(cursor.getColumnIndexOrThrow("tag_id")),
                 visualTagNumber = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx),
-                weight         = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx),
-                firstScannedAt = cursor.getLong(cursor.getColumnIndexOrThrow("first_scanned_at")),
-                lastScannedAt  = cursor.getLong(cursor.getColumnIndexOrThrow("last_scanned_at")),
-                userEmail      = if (emailIdx < 0 || cursor.isNull(emailIdx)) null else cursor.getString(emailIdx)
+                weight          = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx),
+                firstScannedAt  = cursor.getLong(cursor.getColumnIndexOrThrow("first_scanned_at")),
+                lastScannedAt   = cursor.getLong(cursor.getColumnIndexOrThrow("last_scanned_at")),
+                userEmail       = if (emailIdx < 0 || cursor.isNull(emailIdx)) null else cursor.getString(emailIdx),
+                sex             = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx),
+                dob             = if (dobIdx < 0 || cursor.isNull(dobIdx)) null else cursor.getString(dobIdx),
+                isPregnant      = if (pregnantIdx < 0 || cursor.isNull(pregnantIdx)) null else cursor.getInt(pregnantIdx) == 1
             )
         }
     }
@@ -954,7 +972,16 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      *   (e.g. Add Tag + Weight In). Null means "not captured this time", not "clear the value".
      * The buffer [scans] table is handled separately and may contain many rows per tag_id.
      */
-    fun upsertRfidTag(tagId: String, visualTagNumber: String?, weight: Double?, timestamp: Long, userEmail: String = "unknown") {
+    fun upsertRfidTag(
+        tagId: String,
+        visualTagNumber: String?,
+        weight: Double?,
+        timestamp: Long,
+        userEmail: String = "unknown",
+        sex: String? = null,
+        dob: String? = null,
+        isPregnant: Boolean? = null
+    ) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -965,12 +992,18 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 put("first_scanned_at", timestamp)
                 put("last_scanned_at", timestamp)
                 put("user_email", userEmail)
+                if (sex != null) put("sex", sex) else putNull("sex")
+                if (dob != null) put("dob", dob) else putNull("dob")
+                if (isPregnant != null) put("is_pregnant", if (isPregnant) 1 else 0) else putNull("is_pregnant")
             }
             db.insertWithOnConflict(TABLE_RFID_TAGS, null, insertValues, SQLiteDatabase.CONFLICT_IGNORE)
 
             val updateValues = ContentValues().apply {
                 if (visualTagNumber != null) put("visual_tag_number", visualTagNumber)
                 if (weight != null) put("weight", weight)
+                if (sex != null) put("sex", sex)
+                if (dob != null) put("dob", dob)
+                if (isPregnant != null) put("is_pregnant", if (isPregnant) 1 else 0)
                 put("last_scanned_at", timestamp)
             }
             db.update(TABLE_RFID_TAGS, updateValues, "tag_id = ? AND user_email = ?", arrayOf(tagId, userEmail))
@@ -1168,7 +1201,6 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     // ── Persons cache ────────────────────────────────────────────────────────
 
     fun cachePersons(persons: List<vet.buffalo.scanner.screens.PersonItem>) {
-        if (persons.isEmpty()) return
         writableDatabase.beginTransaction()
         try {
             writableDatabase.delete(TABLE_PERSONS, null, null)
@@ -1252,7 +1284,6 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
      * Far more efficient than calling [cacheFarmsForPerson] in a loop (1 fsync vs N fsyncs).
      */
     fun cacheAllFarms(farmsByPersonId: Map<Long, List<vet.buffalo.scanner.screens.FarmItem>>) {
-        if (farmsByPersonId.isEmpty()) return
         writableDatabase.beginTransaction()
         try {
             writableDatabase.delete(TABLE_FARMS, null, null)
@@ -1407,4 +1438,26 @@ class ScanDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             writableDatabase.endTransaction()
         }
     }
+
+    // ── Sync flag (per-user) ───────────────────────────────────────────────────
+    // Tracks whether persons/farms were successfully fetched from the API at
+    // least once for a specific user.  Keyed by email so the flag persists
+    // across logout/login cycles.  Allows the UI to distinguish
+    // "empty because the account has no farms" from "empty because we never
+    // had internet to sync".
+
+    private val prefs by lazy {
+        appContext.getSharedPreferences("scan_db_flags", android.content.Context.MODE_PRIVATE)
+    }
+
+    private fun currentEmail(): String =
+        vet.buffalo.scanner.auth.SessionManager(appContext).getEmail()
+            ?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
+
+    fun setPersonsSynced(synced: Boolean) {
+        prefs.edit().putBoolean("persons_synced_${currentEmail()}", synced).apply()
+    }
+
+    fun isPersonsSynced(): Boolean =
+        prefs.getBoolean("persons_synced_${currentEmail()}", false)
 }

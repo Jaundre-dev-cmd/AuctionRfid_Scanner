@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,9 @@ import androidx.compose.ui.unit.sp
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * Full-screen tag entry overlay.
@@ -58,7 +62,8 @@ fun AddTagDialog(
         mutableStateOf(if (prefillWeight != null && prefillWeight > 0) prefillWeight.toInt().toString() else "")
     }
     var selectedSex by remember { mutableStateOf(prefillSex) }
-    var selectedAge by remember { mutableStateOf(prefillDob) }
+    var selectedAgeLabel by remember { mutableStateOf(dobToAgeLabel(prefillDob)) }
+    var calculatedDob by remember { mutableStateOf(prefillDob) }
     var selectedPregnant by remember { mutableStateOf(prefillPregnant) }
 
     val scrollState = rememberScrollState()
@@ -86,7 +91,7 @@ fun AddTagDialog(
             tagText.trim().ifBlank { null },
             weightText.toDoubleOrNull()?.takeIf { it > 0.0 },
             selectedSex,
-            selectedAge,
+            calculatedDob,
             selectedPregnant
         )
     }
@@ -306,34 +311,61 @@ fun AddTagDialog(
                     }
                 }
 
-                // 4. Age Category
+                // 4. Approx. Age
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Age Category", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Text(
+                        "APPROX. AGE",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = TextPrimary
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("Young", "Adult", "Old").forEach { age ->
-                            val isSelected = selectedAge == age
+                        approxAgeOptions.forEach { option ->
+                            val isSelected = selectedAgeLabel == option.label
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { selectedAge = if (isSelected) null else age }
+                                    .clickable {
+                                        if (isSelected) {
+                                            selectedAgeLabel = null
+                                            calculatedDob = null
+                                        } else {
+                                            selectedAgeLabel = option.label
+                                            calculatedDob = calculateDob(option)
+                                        }
+                                    }
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) Primary else Color(0xFFD0D0D0),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
                                     .background(
-                                        if (isSelected) Primary else Color(0xFFECECEC),
+                                        if (isSelected) Color(0xFFF0F7F7) else Color(0xFFF5F5F5),
                                         RoundedCornerShape(10.dp)
                                     )
-                                    .padding(vertical = 14.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    age,
+                                    option.label,
                                     fontSize = 14.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) Color.White else Color(0xFF666666)
+                                    color = if (isSelected) Primary else Color(0xFF666666)
                                 )
                             }
                         }
+                    }
+                    if (calculatedDob != null) {
+                        Text(
+                            "Est. DOB: $calculatedDob",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
                     }
                 }
             }
@@ -446,5 +478,55 @@ private fun CustomInputField(
                 )
             }
         }
+    }
+}
+
+// ── Approx. Age helpers ─────────────────────────────────────────────────────
+
+private data class AgeOption(val label: String, val weeks: Int = 0, val months: Int = 0, val years: Int = 0)
+
+private val approxAgeOptions = listOf(
+    AgeOption("1w",  weeks = 1),
+    AgeOption("1m",  months = 1),
+    AgeOption("6m",  months = 6),
+    AgeOption("1y",  years = 1),
+    AgeOption("18m", months = 18),
+    AgeOption("2y",  years = 2),
+    AgeOption("3y",  years = 3),
+    AgeOption("5y",  years = 5),
+    AgeOption("10y", years = 10)
+)
+
+private val dobFormat = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
+
+private fun calculateDob(option: AgeOption): String {
+    val cal = Calendar.getInstance()
+    if (option.years > 0) cal.add(Calendar.YEAR, -option.years)
+    if (option.months > 0) cal.add(Calendar.MONTH, -option.months)
+    if (option.weeks > 0) cal.add(Calendar.WEEK_OF_YEAR, -option.weeks)
+    return dobFormat.format(cal.time)
+}
+
+/**
+ * Reverse-maps a stored DOB string back to the closest approx-age chip label.
+ * Returns null if the date doesn't closely match any option.
+ */
+private fun dobToAgeLabel(dob: String?): String? {
+    if (dob == null) return null
+    val parsed = try { dobFormat.parse(dob) } catch (_: Exception) { null }
+        ?: try { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).parse(dob) } catch (_: Exception) { null }
+        ?: return null
+    val diffMs = System.currentTimeMillis() - parsed.time
+    val diffDays = (diffMs / (1000L * 60 * 60 * 24)).toInt()
+    return when {
+        diffDays < 14       -> "1w"
+        diffDays < 90       -> "1m"
+        diffDays < 270      -> "6m"
+        diffDays < 410      -> "1y"
+        diffDays < 630      -> "18m"
+        diffDays < 912      -> "2y"
+        diffDays < 1278     -> "3y"
+        diffDays < 2190     -> "5y"
+        else                -> "10y"
     }
 }

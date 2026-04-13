@@ -61,7 +61,6 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import vet.buffalo.scanner.auth.SessionManager
-import vet.buffalo.scanner.data.KnownRfidTag
 import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.data.ScanExporter
 import vet.buffalo.scanner.data.ScanSession
@@ -1259,29 +1258,16 @@ class MainActivity : ComponentActivity() {
         }
 
         // ── 2. Look up previous data for this tag (cross-session, current user only) ──
-        val currentEmail = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this)
-        val knownTag = if (::scanDb.isInitialized) {
-            try { scanDb.findRfidTag(t, currentEmail) } catch (e: Exception) {
-                Log.e(TAG_LOCATION, "addTag: rfid_tags lookup failed — treating as new tag", e)
-                null
-            }
-        } else null
-
-        // groupsActive is kept in sync from setContent (GROUPS in session + on scan screen).
         val groupsOn = groupsActive.value
         val tagVaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
-        val newTag = if (knownTag != null) {
-            Log.d(TAG_LOCATION, "addTag: tag=$t found in master registry — pre-filling previous data and syncing immediately")
-            // Only carry weight / visual tag into the new scan when the matching capture mode
-            // is active. In vaccinate-only mode those fields are irrelevant for this scan;
-            // sending stale data to the API (or letting it overwrite the registry) would be wrong.
-            ScannedTag(
-                id = id,
+        val newTag = if (::scanDb.isInitialized) {
+            vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
+                context = this,
+                scanDb = scanDb,
+                scanId = id,
                 tagId = t,
                 latitude = lat,
                 longitude = lng,
-                weight = if (weightInActive.value) knownTag.weight else null,
-                visualTagNumber = if (addTagModeActive.value) knownTag.visualTagNumber else null,
                 markNumber = if (groupsOn) currentMarkNumber.value else 1,
                 markName = if (groupsOn) currentMarkName.value else null,
                 vaccineName = tagVaccineName

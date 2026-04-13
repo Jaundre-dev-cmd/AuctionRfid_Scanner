@@ -183,7 +183,10 @@ class ScanSyncManager(
                                 visualTagNumber = tag.visualTagNumber,
                                 weight          = tag.weight,
                                 timestamp       = tag.timestamp,
-                                userEmail       = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
+                                userEmail       = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown",
+                                sex             = tag.sex,
+                                dob             = tag.dob,
+                                isPregnant      = tag.isPregnant
                             )
                         } catch (e: Exception) {
                             Log.e(TAG, "syncTagImmediately: DB write failed for tag=${tag.tagId}", e)

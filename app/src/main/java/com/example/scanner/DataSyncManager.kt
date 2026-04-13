@@ -86,12 +86,9 @@ object DataSyncManager {
             return
         }
         val result = parsePersons(resp.body())
-        if (result.persons.isEmpty()) {
-            Log.d(TAG, "No persons returned from API")
-            return
-        }
         db.cachePersons(result.persons)
         db.cacheAllFarms(result.farmsByPersonId)
+        db.setPersonsSynced(true)
         Log.d(TAG, "Cached ${result.persons.size} persons + farms for ${result.farmsByPersonId.size} persons")
     }
 
