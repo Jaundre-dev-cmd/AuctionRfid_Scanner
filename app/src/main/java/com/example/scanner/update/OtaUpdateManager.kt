@@ -18,6 +18,10 @@ import java.io.File
 
 private const val TAG = "OtaUpdateManager"
 private const val FILE_HOST = "https://www.buffalo.vet/storage/scanner_versions/"
+private const val PREFS_NAME = "ota_update_prefs"
+private const val KEY_PENDING_VERSION = "pending_version"
+private const val KEY_PENDING_URL = "pending_url"
+private const val KEY_APK_DOWNLOADED = "apk_downloaded"
 
 sealed class UpdateResult {
     object UpToDate : UpdateResult()
@@ -54,15 +58,15 @@ object OtaUpdateManager {
 
             Log.d(TAG, "Server version: $serverVersion | App version: $currentVersion")
 
-            // Compare versions — only update if server version is strictly newer
             if (serverVersion == currentVersion || !isNewerVersion(serverVersion, currentVersion)) {
+                clearPendingUpdate(context)
                 return@withContext UpdateResult.UpToDate
             }
 
-            // Build download URL: scanner_version_{version}.apk
             val downloadUrl = "${FILE_HOST}scanner_version_${serverVersion}.apk"
 
             Log.d(TAG, "Update available → $serverVersion | URL: $downloadUrl")
+            savePendingUpdate(context, serverVersion, downloadUrl)
             UpdateResult.UpdateAvailable(serverVersion, downloadUrl)
 
         } catch (e: Exception) {
@@ -74,12 +78,13 @@ object OtaUpdateManager {
     /**
      * Downloads the APK from [downloadUrl] and triggers the system installer.
      * Shows a progress callback so the UI can display download %.
+     * Returns true if the installer was successfully launched.
      */
     suspend fun downloadAndInstall(
         context: Context,
         downloadUrl: String,
         onProgress: (Int) -> Unit
-    ) = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(Dispatchers.IO) {
         try {
             Log.d(TAG, "Starting download: $downloadUrl")
             val request = Request.Builder().url(downloadUrl).build()
@@ -90,20 +95,18 @@ object OtaUpdateManager {
                 withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(context, "Update download failed (HTTP ${response.code})", android.widget.Toast.LENGTH_LONG).show()
                 }
-                return@withContext
+                return@withContext false
             }
 
             val body = response.body ?: run {
                 Log.e(TAG, "Download body is null")
-                return@withContext
+                return@withContext false
             }
 
             val contentLength = body.contentLength()
             Log.d(TAG, "Download started — content length: $contentLength bytes")
 
-            val downloadDir = context.getExternalFilesDir(null)
-                ?: context.filesDir
-            val apkFile = File(downloadDir, "update.apk")
+            val apkFile = getApkFile(context)
 
             body.byteStream().use { input ->
                 apkFile.outputStream().use { output ->
@@ -122,17 +125,66 @@ object OtaUpdateManager {
             }
 
             Log.d(TAG, "Download complete — file size: ${apkFile.length()} bytes → launching installer")
+            setApkDownloaded(context, true)
             withContext(Dispatchers.Main) {
                 onProgress(100)
                 installApk(context, apkFile)
             }
+            true
 
         } catch (e: Exception) {
             Log.e(TAG, "downloadAndInstall error: ${e.message}", e)
             withContext(Dispatchers.Main) {
                 android.widget.Toast.makeText(context, "Update failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
             }
+            false
         }
+    }
+
+    /**
+     * Called from onResume. If a downloaded APK is still pending (user dismissed
+     * the installer or came back without installing), re-launch the installer.
+     * If an update was known but the APK wasn't downloaded yet, return the
+     * pending update info so the caller can restart the download.
+     */
+    fun retryPendingInstall(context: Context): UpdateResult? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val version = prefs.getString(KEY_PENDING_VERSION, null) ?: return null
+        val url = prefs.getString(KEY_PENDING_URL, null) ?: return null
+
+        if (!isNewerVersion(version, BuildConfig.VERSION_NAME)) {
+            Log.d(TAG, "retryPendingInstall: version $version is no longer newer — clearing")
+            clearPendingUpdate(context)
+            return null
+        }
+
+        val apkFile = getApkFile(context)
+        val downloaded = prefs.getBoolean(KEY_APK_DOWNLOADED, false)
+
+        if (downloaded && apkFile.exists() && apkFile.length() > 0) {
+            Log.d(TAG, "retryPendingInstall: APK already downloaded — re-launching installer")
+            installApk(context, apkFile)
+            return null
+        }
+
+        Log.d(TAG, "retryPendingInstall: APK not yet downloaded — returning UpdateAvailable")
+        return UpdateResult.UpdateAvailable(version, url)
+    }
+
+    /**
+     * Clear the persisted pending-update state. Call after the user has
+     * successfully installed the update (detected by version change) or
+     * when the server reports the app is up-to-date.
+     */
+    fun clearPendingUpdate(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove(KEY_PENDING_VERSION)
+            .remove(KEY_PENDING_URL)
+            .remove(KEY_APK_DOWNLOADED)
+            .apply()
+        val apkFile = getApkFile(context)
+        if (apkFile.exists()) apkFile.delete()
+        Log.d(TAG, "clearPendingUpdate: cleared prefs and deleted APK")
     }
 
     /**
@@ -152,10 +204,27 @@ object OtaUpdateManager {
         return false
     }
 
+    private fun getApkFile(context: Context): File {
+        val downloadDir = context.getExternalFilesDir(null) ?: context.filesDir
+        return File(downloadDir, "update.apk")
+    }
+
+    private fun savePendingUpdate(context: Context, version: String, url: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PENDING_VERSION, version)
+            .putString(KEY_PENDING_URL, url)
+            .putBoolean(KEY_APK_DOWNLOADED, false)
+            .apply()
+    }
+
+    private fun setApkDownloaded(context: Context, downloaded: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_APK_DOWNLOADED, downloaded)
+            .apply()
+    }
+
     private fun installApk(context: Context, apkFile: File) {
         try {
-            // Android 8.0+ (API 26) requires the user to have granted "Install unknown apps"
-            // for this app at runtime. If not granted, redirect them to the settings screen.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     Log.w(TAG, "REQUEST_INSTALL_PACKAGES not granted — opening settings")
@@ -176,7 +245,6 @@ object OtaUpdateManager {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                // Android 7+ requires content:// URI via FileProvider
                 val uri = FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.provider",
@@ -185,8 +253,6 @@ object OtaUpdateManager {
                 intent.setDataAndType(uri, "application/vnd.android.package-archive")
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } else {
-                // Android 5-6: package installer expects file:// URI and the file
-                // must be world-readable
                 apkFile.setReadable(true, false)
                 intent.setDataAndType(
                     Uri.fromFile(apkFile),

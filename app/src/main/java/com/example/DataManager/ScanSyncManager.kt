@@ -273,12 +273,14 @@ class ScanSyncManager(
      * Starts a coroutine that retries all PENDING/FAILED scans every 30 seconds.
      * Safe to call multiple times — cancels the old job first.
      */
+    var startupCompleted: Boolean = false
+
     fun startSyncRetryLoop() {
         syncRetryJob?.cancel()
         syncRetryJob = lifecycleScope.launch {
             while (true) {
                 delay(30_000L)
-                if (isNetworkConnected.value) {
+                if (startupCompleted && isNetworkConnected.value) {
                     retrySyncPendingTags()
                 }
             }

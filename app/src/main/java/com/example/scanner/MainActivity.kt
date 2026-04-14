@@ -153,6 +153,9 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
     private var lastUpdateCheckWasOffline = false
+    /** Guards against retrySyncPendingTags firing during the initial startup burst.
+     *  Also mirrored on scanSyncManager.startupCompleted so the retry loop respects it. */
+    private var startupCompleted = false
     private lateinit var scanSyncManager: ScanSyncManager
     /** True when Weight In is active — set from setContent so addTag can check it. */
     private val weightInActive = mutableStateOf(false)
@@ -341,28 +344,52 @@ class MainActivity : ComponentActivity() {
                 var showLoginScreen by remember { mutableStateOf(!userLoggedIn) }
                 var showQrAuthScreen by remember { mutableStateOf(false) }
                 val mainScope = androidx.compose.runtime.rememberCoroutineScope()
-                // Warm the local cache whenever the user becomes (or is already) logged in.
-                // Fires on first composition if already logged in, and again after each login.
+                // Sequenced startup: OTA check runs first (alone on the wire), then
+                // data sync + device registration, then pending-scan retries are unlocked.
+                // This prevents 7+ concurrent API calls from overwhelming the server.
                 androidx.compose.runtime.LaunchedEffect(userLoggedIn) {
                     if (userLoggedIn) {
-                        DataSyncManager.syncAll(context, mainScope)
-                        DeviceRegistrationManager.ensureRegistered(context, mainScope)
-                        // Check if server has assigned a newer version and auto-download it.
-                        mainScope.launch {
-                            val result = OtaUpdateManager.checkForUpdate(context)
-                            if (result is UpdateResult.UpdateAvailable) {
-                                updateInfo.value = result
-                                updateDownloading.value = true
-                                OtaUpdateManager.downloadAndInstall(
-                                    context     = context,
-                                    downloadUrl = result.downloadUrl,
-                                    onProgress  = { pct -> updateDownloadProgress.value = pct }
-                                )
-                                // Clear banner once installer is launched (or failed with a Toast).
-                                updateDownloading.value = false
-                                updateInfo.value = null
+                        // Phase 1 — OTA version check (single lightweight GET, no competition)
+                        var otaResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            OtaUpdateManager.checkForUpdate(context)
+                        }
+
+                        // If the first attempt failed (e.g. server 500), wait briefly and retry
+                        if (otaResult is UpdateResult.Error) {
+                            Log.w("OtaUpdate", "First OTA check failed: ${(otaResult as UpdateResult.Error).message} — retrying in 5s")
+                            kotlinx.coroutines.delay(5000L)
+                            otaResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                OtaUpdateManager.checkForUpdate(context)
+                            }
+                            if (otaResult is UpdateResult.Error) {
+                                Log.w("OtaUpdate", "Second OTA check also failed: ${(otaResult as UpdateResult.Error).message}")
                             }
                         }
+
+                        // Phase 2 — data sync + device registration fire in parallel;
+                        //           OTA download (if needed) also runs in parallel since
+                        //           it uses a separate OkHttpClient with its own pool.
+                        DataSyncManager.syncAll(context, mainScope)
+                        DeviceRegistrationManager.ensureRegistered(context, mainScope)
+                        if (otaResult is UpdateResult.UpdateAvailable) {
+                            mainScope.launch {
+                                updateInfo.value = otaResult as UpdateResult.UpdateAvailable
+                                updateDownloading.value = true
+                                val success = OtaUpdateManager.downloadAndInstall(
+                                    context     = context,
+                                    downloadUrl = (otaResult as UpdateResult.UpdateAvailable).downloadUrl,
+                                    onProgress  = { pct -> updateDownloadProgress.value = pct }
+                                )
+                                updateDownloading.value = false
+                                if (!success) {
+                                    Log.w("OtaUpdate", "Download/install failed — banner stays visible for retry")
+                                }
+                            }
+                        }
+
+                        // Phase 3 — allow pending-scan retries now that critical calls are done
+                        startupCompleted = true
+                        scanSyncManager.startupCompleted = true
                     }
                 }
                 val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1118,6 +1145,7 @@ class MainActivity : ComponentActivity() {
             }
             startContinuousScan()
         }
+        retryOtaOnResume()
     }
 
     override fun onDestroy() {
@@ -1182,13 +1210,59 @@ class MainActivity : ComponentActivity() {
         }
         val wasOffline = !isNetworkConnected.value
         isNetworkConnected.value = connected
-        if (connected && (wasOffline || lastUpdateCheckWasOffline)) {
+        if (connected && (wasOffline || lastUpdateCheckWasOffline) && startupCompleted) {
             lastUpdateCheckWasOffline = false
             if (::scanSyncManager.isInitialized) {
                 lifecycleScope.launch { scanSyncManager.retrySyncPendingTags() }
             }
         }
         if (!connected) lastUpdateCheckWasOffline = true
+    }
+
+    /**
+     * Called from onResume. Handles three scenarios:
+     * 1. APK already downloaded → re-launch installer
+     * 2. Update detected but not yet downloaded → re-start download
+     * 3. No pending update in prefs → re-check the API (covers the case where
+     *    the initial startup check failed with an error)
+     */
+    private fun retryOtaOnResume() {
+        if (!startupCompleted) return
+        val pending = OtaUpdateManager.retryPendingInstall(this)
+        if (pending is UpdateResult.UpdateAvailable) {
+            updateInfo.value = pending
+            updateDownloading.value = true
+            lifecycleScope.launch {
+                val success = OtaUpdateManager.downloadAndInstall(
+                    context     = this@MainActivity,
+                    downloadUrl = pending.downloadUrl,
+                    onProgress  = { pct -> updateDownloadProgress.value = pct }
+                )
+                updateDownloading.value = false
+                if (!success) {
+                    Log.w("OtaUpdate", "Retry download/install failed on resume")
+                }
+            }
+        } else if (updateInfo.value == null) {
+            lifecycleScope.launch {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    OtaUpdateManager.checkForUpdate(this@MainActivity)
+                }
+                if (result is UpdateResult.UpdateAvailable) {
+                    updateInfo.value = result
+                    updateDownloading.value = true
+                    val success = OtaUpdateManager.downloadAndInstall(
+                        context     = this@MainActivity,
+                        downloadUrl = result.downloadUrl,
+                        onProgress  = { pct -> updateDownloadProgress.value = pct }
+                    )
+                    updateDownloading.value = false
+                    if (!success) {
+                        Log.w("OtaUpdate", "OTA download/install failed on resume re-check")
+                    }
+                }
+            }
+        }
     }
 
     private fun addTag(tagId: String) {
