@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,20 +42,17 @@ import vet.buffalo.scanner.SyncStatus
 import vet.buffalo.scanner.data.AnimalRecord
 import vet.buffalo.scanner.data.ScanSession
 import vet.buffalo.scanner.data.ScanTableRow
-import vet.buffalo.scanner.ui.theme.Primary
-import vet.buffalo.scanner.ui.theme.TextPrimary
-import vet.buffalo.scanner.ui.theme.TextSecondary
 import java.io.File
 import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// ── Shared colours ────────────────────────────────────────────────────────────
-private val HEADER_BG   = Color(0xFF1A237E)
-private val ROW_ODD     = Color.White
-private val ROW_EVEN    = Color(0xFFF5F5F5)
-private val DIVIDER_CLR = Color(0xFFDDDDDD)
+// ── Local aliases from shared AppTheme ────────────────────────────────────────
+private val HEADER_BG   = ScanPrimary
+private val ROW_ODD     = ScanCardBg
+private val ROW_EVEN    = ScanBgLight
+private val DIVIDER_CLR = ScanDivider
 
 // ── Scanned Animals column widths ─────────────────────────────────────────────
 private val COL_NUM     = 36.dp
@@ -84,7 +82,8 @@ fun MyScansScreen(
     onBackFromSession: () -> Unit = {},
     onExportSession: (String) -> Unit = {},
     onExtractAllFiles: () -> Unit = {},
-    onRetrySync: (ScanTableRow) -> Unit = {}
+    onRetrySync: (ScanTableRow) -> Unit = {},
+    onNavigateBack: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -93,24 +92,31 @@ fun MyScansScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    Column(modifier = Modifier.fillMaxSize().background(Color(0xFFEEEEEE))) {
+    // Intercept back press while on the Animals tab — go back to Scanned Animals tab
+    BackHandler(enabled = selectedTab == 1) {
+        selectedTab = 0
+    }
 
-        // ── Tab selector ─────────────────────────────────────────────────────
-        Surface(color = Color.White, shadowElevation = 2.dp) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                TabButton(
-                    label = "Scanned Animals",
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    onLongClick = { showExportDialog = true },
-                    modifier = Modifier.weight(1f)
-                )
-                TabButton(
-                    label = "Animals",
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    modifier = Modifier.weight(1f)
-                )
+    Column(modifier = Modifier.fillMaxSize().background(ScanBgLight)) {
+
+        // ── Tab selector (hidden when Animals tab is active for more space) ──
+        if (selectedTab == 0) {
+            Surface(color = ScanPrimary, shadowElevation = 2.dp) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    TabButton(
+                        label = "Scanned Animals",
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        onLongClick = { showExportDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TabButton(
+                        label = "Animals",
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
@@ -130,7 +136,11 @@ fun MyScansScreen(
                 }
             )
         } else {
-            MyAnimalsScreen(animals)
+            // When on the Animals tab, back returns to the Scanned Animals tab
+            MyAnimalsScreen(
+                animals = animals,
+                onBack  = { selectedTab = 0 }
+            )
         }
     }
 
@@ -142,7 +152,7 @@ fun MyScansScreen(
                 Icon(
                     Icons.Default.Download,
                     contentDescription = null,
-                    tint = Primary,
+                    tint = ScanSecondary,
                     modifier = Modifier.size(28.dp)
                 )
             },
@@ -150,7 +160,7 @@ fun MyScansScreen(
             text = {
                 Text(
                     "This will save all ${allScans.size} scanned animal record${if (allScans.size != 1) "s" else ""} as a CSV file to your Downloads folder.",
-                    color = TextSecondary,
+                    color = ScanTextMuted,
                     fontSize = 14.sp
                 )
             },
@@ -165,7 +175,7 @@ fun MyScansScreen(
                             exportResult = path ?: "Export failed"
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                    colors = ButtonDefaults.buttonColors(containerColor = ScanSecondary),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("Download", fontWeight = FontWeight.SemiBold)
@@ -173,7 +183,7 @@ fun MyScansScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showExportDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = ScanTextMuted)
                 }
             },
             shape = RoundedCornerShape(16.dp)
@@ -228,29 +238,26 @@ private fun TabButton(
 ) {
     Column(
         modifier = modifier
-            .then(
-                if (selected) Modifier.background(Color.White)
-                else Modifier.background(Color(0xFFF0F0F0))
-            )
+            .background(ScanPrimary)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(vertical = 10.dp),
+            .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) Primary else TextSecondary
+            color = if (selected) ScanTextLight else ScanTextMuted
         )
         Spacer(modifier = Modifier.height(6.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)
-                .background(if (selected) Primary else Color.Transparent)
+                .background(if (selected) ScanSecondary else Color.Transparent)
         )
     }
 }
@@ -348,28 +355,28 @@ private fun ScannedRow(
         // Weight — own column
         DCell(
             tag.weight?.let { "${"%.1f".format(it)} kg" } ?: "—", COL_WEIGHT,
-            color = if (tag.weight != null) TextPrimary else TextSecondary,
+            color = if (tag.weight != null) ScanTextDark else ScanTextMuted,
             size = 11.sp
         )
 
         DCell(
             tag.visualTagNumber ?: "—", COL_TAG,
             bold  = !tag.visualTagNumber.isNullOrBlank(),
-            color = if (!tag.visualTagNumber.isNullOrBlank()) TextPrimary else TextSecondary
+            color = if (!tag.visualTagNumber.isNullOrBlank()) ScanTextDark else ScanTextMuted
         )
         DCell(cleanTagIdForDisplay(tag.tagId), COL_RFID, mono = true, size = 11.sp)
         DCell(
             row.vaccineName ?: "—", COL_VACCINE,
-            color = if (row.vaccineName != null) Color(0xFF388E3C) else TextSecondary
+            color = if (row.vaccineName != null) Color(0xFF388E3C) else ScanTextMuted
         )
         DCell(
             when (tag.sex) { "M" -> "Male"; "F" -> "Female"; else -> "—" }, COL_SEX,
-            color = when (tag.sex) { "M" -> Color(0xFF1565C0); "F" -> Color(0xFFC2185B); else -> TextSecondary }
+            color = when (tag.sex) { "M" -> Color(0xFF1565C0); "F" -> Color(0xFFC2185B); else -> ScanTextMuted }
         )
         // Age Category — shows Young/Adult/Old stored in dob field
         DCell(
             tag.dob ?: "—", COL_AGE,
-            color = if (tag.dob != null) Color(0xFF6A1B9A) else TextSecondary,
+            color = if (tag.dob != null) Color(0xFF6A1B9A) else ScanTextMuted,
             size = 11.sp
         )
         // Pregnant
@@ -378,7 +385,7 @@ private fun ScannedRow(
             color = when (tag.isPregnant) {
                 true  -> Color(0xFFC2185B)
                 false -> Color(0xFF388E3C)
-                else  -> TextSecondary
+                else  -> ScanTextMuted
             },
             size = 11.sp
         )
@@ -424,8 +431,8 @@ private fun DCell(
         fontFamily = if (mono) FontFamily.Monospace else null,
         color      = when {
             color != Color.Unspecified -> color
-            muted -> TextSecondary
-            else  -> TextPrimary
+            muted -> ScanTextMuted
+            else  -> ScanTextDark
         },
         maxLines   = 1,
         overflow   = TextOverflow.Ellipsis,
@@ -483,7 +490,7 @@ private fun EmptyState(message: String) {
     ) {
         Text(
             message,
-            color     = TextSecondary,
+            color     = ScanTextMuted,
             textAlign = TextAlign.Center,
             fontSize  = 14.sp,
             lineHeight = 22.sp

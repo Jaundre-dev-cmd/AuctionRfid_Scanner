@@ -1,5 +1,6 @@
 package vet.buffalo.scanner.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,25 +35,40 @@ import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ResponseBody
+import androidx.compose.ui.graphics.Brush
 import vet.buffalo.scanner.animalInfo.CustomKeyboard
 import vet.buffalo.scanner.animalInfo.KeyboardMode
 import vet.buffalo.scanner.data.AnimalRecord
 import vet.buffalo.scanner.data.ScanDatabaseHelper
-import vet.buffalo.scanner.ui.theme.Primary
-import vet.buffalo.scanner.ui.theme.TextPrimary
-import vet.buffalo.scanner.ui.theme.TextSecondary
 
-private val DIVIDER_CLR = Color(0xFFDDDDDD)
+// ── Colour aliases from shared AppTheme ───────────────────────────────────────
+private val PRIMARY_COLOR    = ScanPrimary
+private val SECONDARY_COLOR  = ScanSecondary
+private val TEXT_LIGHT       = ScanTextLight
+private val TEXT_SECONDARY   = ScanTextMuted
+private val TEXT_DARK        = ScanTextDark
+private val BACKGROUND_LIGHT = ScanBgLight
+private val CARD_BG_LIGHT    = ScanCardBg
+private val BORDER_LIGHT     = ScanBorder
+private val DIVIDER_CLR      = ScanDivider
 
 // ── Root screen ───────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MyAnimalsScreen(animals: List<AnimalRecord> = emptyList()) {
-    // Persons drill-down fills the full screen — no inner tab bar.
-    // The top-level "Scanned Animals / Animals" tabs in MyScansScreen handle
-    // switching between scan history and this persons-based view.
-    PersonsTab()
+fun MyAnimalsScreen(
+    animals: List<AnimalRecord> = emptyList(),
+    onBack:  () -> Unit          = {}
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(
+                colors = listOf(PRIMARY_COLOR, Color(0xFF2F4F4F))
+            ))
+    ) {
+        PersonsTab(onBack = onBack)
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -60,7 +76,7 @@ fun MyAnimalsScreen(animals: List<AnimalRecord> = emptyList()) {
 // ══════════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun PersonsTab() {
+private fun PersonsTab(onBack: () -> Unit = {}) {
     val context           = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scanDb            = remember { ScanDatabaseHelper(context) }
@@ -74,6 +90,11 @@ private fun PersonsTab() {
     // Drill-down state
     var selectedPerson by remember { mutableStateOf<PersonItem?>(null) }
     var selectedFarm   by remember { mutableStateOf<FarmItem?>(null) }
+
+    // Back handler: pop drill-down levels before leaving this screen
+    BackHandler(enabled = selectedFarm != null) { selectedFarm = null }
+    BackHandler(enabled = selectedFarm == null && selectedPerson != null) { selectedPerson = null }
+    BackHandler(enabled = selectedFarm == null && selectedPerson == null) { onBack() }
 
     // Always suppress system keyboard — custom keyboard only
     LaunchedEffect(searchActive) { keyboardController?.hide() }
@@ -148,10 +169,10 @@ private fun PersonsTab() {
                     .height(50.dp)
                     .border(
                         width = if (searchActive) 2.dp else 1.dp,
-                        color = if (searchActive) Primary else Color(0xFFDDDDDD),
+                        color = if (searchActive) SECONDARY_COLOR else BORDER_LIGHT,
                         shape = RoundedCornerShape(12.dp)
                     )
-                    .background(Color.White, RoundedCornerShape(12.dp))
+                    .background(CARD_BG_LIGHT, RoundedCornerShape(12.dp))
                     .clickable {
                         keyboardController?.hide()
                         searchActive = true
@@ -166,13 +187,13 @@ private fun PersonsTab() {
                     Icon(
                         Icons.Default.Search,
                         contentDescription = null,
-                        tint = if (searchActive) Primary else TextSecondary,
+                        tint = if (searchActive) SECONDARY_COLOR else TEXT_SECONDARY,
                         modifier = Modifier.size(18.dp)
                     )
                     if (searchQuery.isEmpty()) {
-                        Text("Search persons...", color = TextSecondary, fontSize = 14.sp)
+                        Text("Search persons...", color = TEXT_SECONDARY, fontSize = 14.sp)
                     } else {
-                        Text(searchQuery, color = TextPrimary, fontSize = 14.sp)
+                        Text(searchQuery, color = TEXT_DARK, fontSize = 14.sp)
                     }
                 }
             }
@@ -184,8 +205,8 @@ private fun PersonsTab() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator(color = Primary, strokeWidth = 3.dp)
-                            Text("Loading persons...", color = TextSecondary, fontSize = 14.sp)
+                            CircularProgressIndicator(color = SECONDARY_COLOR, strokeWidth = 3.dp)
+                            Text("Loading persons...", color = TEXT_LIGHT, fontSize = 14.sp)
                         }
                     }
                 }
@@ -193,7 +214,7 @@ private fun PersonsTab() {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             if (searchQuery.isBlank()) "No persons found" else "No results for \"$searchQuery\"",
-                            color = TextSecondary,
+                            color = TEXT_LIGHT,
                             fontSize = 14.sp
                         )
                     }
@@ -202,7 +223,7 @@ private fun PersonsTab() {
                     Text(
                         "${filtered.size} person${if (filtered.size != 1) "s" else ""}",
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                        color    = TextSecondary,
+                        color    = TEXT_LIGHT,
                         fontSize = 12.sp
                     )
                     LazyColumn(
@@ -237,12 +258,12 @@ private fun PersonsTab() {
 private fun PersonListCard(person: PersonItem, onClick: () -> Unit) {
     Card(
         modifier  = Modifier.fillMaxWidth().clickable { onClick() },
-        colors    = CardDefaults.cardColors(containerColor = Color.White),
+        colors    = CardDefaults.cardColors(containerColor = CARD_BG_LIGHT),
         shape     = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Avatar with initials
@@ -255,10 +276,10 @@ private fun PersonListCard(person: PersonItem, onClick: () -> Unit) {
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(Primary.copy(alpha = 0.12f)),
+                    .background(SECONDARY_COLOR.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(initials, color = Primary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(initials, color = SECONDARY_COLOR, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
 
             Spacer(modifier = Modifier.width(14.dp))
@@ -267,37 +288,25 @@ private fun PersonListCard(person: PersonItem, onClick: () -> Unit) {
                 Text(
                     person.name,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize   = 15.sp,
-                    color      = TextPrimary,
+                    fontSize   = 16.sp,
+                    color      = TEXT_DARK,
                     maxLines   = 1,
                     overflow   = TextOverflow.Ellipsis
                 )
                 if (!person.email.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(person.email, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(person.email, fontSize = 13.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (!person.phone.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(person.phone, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(person.phone, fontSize = 13.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
-            if (!person.role.isNullOrBlank()) {
-                Surface(shape = RoundedCornerShape(6.dp), color = Primary.copy(alpha = 0.1f)) {
-                    Text(
-                        person.role,
-                        modifier   = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        fontSize   = 11.sp,
-                        color      = Primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-            }
             Icon(
                 Icons.Default.ChevronRight,
                 contentDescription = "View farms",
-                tint               = Color(0xFFBDBDBD),
+                tint               = TEXT_SECONDARY,
                 modifier           = Modifier.size(20.dp)
             )
         }
@@ -321,7 +330,7 @@ private fun PersonFarmsPage(
             .background(Color(0xFFF5F5F5))
     ) {
         // Top bar
-        Surface(color = Color.White, shadowElevation = 2.dp) {
+        Surface(color = PRIMARY_COLOR, shadowElevation = 2.dp) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -329,18 +338,18 @@ private fun PersonFarmsPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.Close, contentDescription = "Back", tint = Color(0xFF424242))
+                    Icon(Icons.Default.Close, contentDescription = "Back", tint = TEXT_LIGHT)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         person.name,
-                        fontSize   = 17.sp,
+                        fontSize   = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color      = TextPrimary,
+                        color      = TEXT_LIGHT,
                         maxLines   = 1,
                         overflow   = TextOverflow.Ellipsis
                     )
-                    Text("Farms", fontSize = 13.sp, color = TextSecondary)
+                    Text("Farms", fontSize = 14.sp, color = TEXT_LIGHT.copy(alpha = 0.8f))
                 }
             }
         }
@@ -349,14 +358,14 @@ private fun PersonFarmsPage(
         when {
             farms.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No farms found for this person", color = TextSecondary, fontSize = 14.sp)
+                    Text("No farms found for this person", color = TEXT_SECONDARY, fontSize = 14.sp)
                 }
             }
             else -> {
                 Text(
                     "${farms.size} farm${if (farms.size != 1) "s" else ""}",
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    color    = TextSecondary,
+                    color    = TEXT_SECONDARY,
                     fontSize = 12.sp
                 )
                 LazyColumn(
@@ -380,63 +389,52 @@ private fun PersonFarmsPage(
 private fun FarmListCard(farm: FarmItem, onClick: () -> Unit) {
     Card(
         modifier  = Modifier.fillMaxWidth().clickable { onClick() },
-        colors    = CardDefaults.cardColors(containerColor = Color(0xFFF8F8F8)),
+        colors    = CardDefaults.cardColors(containerColor = CARD_BG_LIGHT),
         shape     = RoundedCornerShape(10.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border    = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE8E8E8))
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border    = androidx.compose.foundation.BorderStroke(1.dp, BORDER_LIGHT)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Primary.copy(alpha = 0.10f)),
+                    .background(SECONDARY_COLOR.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Agriculture, contentDescription = null, tint = Primary, modifier = Modifier.size(22.dp))
+                Icon(Icons.Default.Agriculture, contentDescription = null, tint = SECONDARY_COLOR, modifier = Modifier.size(22.dp))
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     farm.name,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize   = 14.sp,
-                    color      = TextPrimary,
+                    fontSize   = 15.sp,
+                    color      = TEXT_DARK,
                     maxLines   = 1,
                     overflow   = TextOverflow.Ellipsis
                 )
                 if (!farm.farmName.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     val farmLabel = if (!farm.farmNumber.isNullOrBlank()) "${farm.farmName} (${farm.farmNumber})" else farm.farmName
-                    Text(farmLabel, fontSize = 12.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                    Text(farmLabel, fontSize = 13.sp, color = TEXT_DARK, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                 }
                 if (!farm.owner.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(farm.owner, fontSize = 12.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(farm.owner, fontSize = 12.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (!farm.province.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(farm.province, fontSize = 11.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(farm.province, fontSize = 11.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Text(
-                "ID ${farm.id}",
-                fontSize   = 11.sp,
-                color      = Primary,
-                fontWeight = FontWeight.Medium,
-                modifier   = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Primary.copy(alpha = 0.08f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
             Icon(
                 Icons.Default.ChevronRight,
                 contentDescription = "View animals",
-                tint               = Color(0xFFBDBDBD),
+                tint               = TEXT_SECONDARY,
                 modifier           = Modifier.size(20.dp)
             )
         }
@@ -487,7 +485,7 @@ private fun FarmAnimalsPage(
             .background(Color(0xFFF5F5F5))
     ) {
         // Top bar
-        Surface(color = Color.White, shadowElevation = 2.dp) {
+        Surface(color = PRIMARY_COLOR, shadowElevation = 2.dp) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -495,21 +493,21 @@ private fun FarmAnimalsPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.Close, contentDescription = "Back", tint = Color(0xFF424242))
+                    Icon(Icons.Default.Close, contentDescription = "Back", tint = TEXT_LIGHT)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         farm.name,
-                        fontSize   = 17.sp,
+                        fontSize   = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color      = TextPrimary,
+                        color      = TEXT_LIGHT,
                         maxLines   = 1,
                         overflow   = TextOverflow.Ellipsis
                     )
                     if (!farm.farmName.isNullOrBlank()) {
-                        Text(farm.farmName, fontSize = 13.sp, color = TextSecondary)
+                        Text(farm.farmName, fontSize = 14.sp, color = TEXT_LIGHT.copy(alpha = 0.8f))
                     } else {
-                        Text("Animals", fontSize = 13.sp, color = TextSecondary)
+                        Text("Animals", fontSize = 14.sp, color = TEXT_LIGHT.copy(alpha = 0.8f))
                     }
                 }
             }
@@ -523,8 +521,8 @@ private fun FarmAnimalsPage(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        CircularProgressIndicator(color = Primary, strokeWidth = 3.dp)
-                        Text("Loading animals...", color = TextSecondary, fontSize = 14.sp)
+                        CircularProgressIndicator(color = SECONDARY_COLOR, strokeWidth = 3.dp)
+                        Text("Loading animals...", color = TEXT_LIGHT, fontSize = 14.sp)
                     }
                 }
             }
@@ -539,19 +537,19 @@ private fun FarmAnimalsPage(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(CircleShape)
-                                .background(Primary.copy(alpha = 0.08f)),
+                                .background(SECONDARY_COLOR.copy(alpha = 0.08f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Pets,
                                 contentDescription = null,
-                                tint     = Primary.copy(alpha = 0.5f),
+                                tint     = SECONDARY_COLOR.copy(alpha = 0.5f),
                                 modifier = Modifier.size(32.dp)
                             )
                         }
                         Text(
                             "Animals for this farm will appear here once the API is connected.",
-                            color      = TextSecondary,
+                            color      = TEXT_LIGHT,
                             textAlign  = TextAlign.Center,
                             fontSize   = 14.sp,
                             lineHeight = 22.sp
@@ -563,7 +561,7 @@ private fun FarmAnimalsPage(
                 Text(
                     "${farmAnimals.size} animal${if (farmAnimals.size != 1) "s" else ""}",
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    color    = TextSecondary,
+                    color    = TEXT_SECONDARY,
                     fontSize = 12.sp
                 )
                 LazyColumn(
@@ -585,13 +583,13 @@ private fun FarmAnimalsPage(
 
 @Composable
 private fun AnimalCard(animal: AnimalRecord) {
-    val (statusBg, statusFg) = when (animal.status?.lowercase()) {
-        "active"   -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
-        "sold"     -> Color(0xFFFFF3E0) to Color(0xFFE65100)
-        "deceased" -> Color(0xFFFFEBEE) to Color(0xFFC62828)
-        "inactive" -> Color(0xFFF5F5F5) to TextSecondary
-        else       -> Color(0xFFF5F5F5) to TextSecondary
-    }
+        val (statusBg, statusFg) = when (animal.status?.lowercase()) {
+            "active"   -> Color(0xFFE8F5E9) to Color(0xFF2E7D32) // Green for active
+            "sold"     -> Color(0xFFFFF3E0) to Color(0xFFE65100) // Orange for sold
+            "deceased" -> Color(0xFFFFEBEE) to Color(0xFFC62828) // Red for deceased
+            "inactive" -> Color(0xFFF0F0F0) to TEXT_DARK          // Light gray for inactive
+            else       -> Color(0xFFF0F0F0) to TEXT_DARK
+        }
 
     Card(
         modifier  = Modifier.fillMaxWidth(),
@@ -606,24 +604,6 @@ private fun AnimalCard(animal: AnimalRecord) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Animal icon / species initial avatar
-            val initial = (animal.species ?: animal.name ?: "A")
-                .firstOrNull()?.uppercase() ?: "A"
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Primary.copy(alpha = 0.10f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    initial,
-                    color      = Primary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize   = 18.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 // Primary label: tag name / visual tag / animal name
@@ -636,7 +616,7 @@ private fun AnimalCard(animal: AnimalRecord) {
                     primaryLabel,
                     fontWeight = FontWeight.Bold,
                     fontSize   = 16.sp,
-                    color      = TextPrimary,
+                    color      = TEXT_DARK,
                     maxLines   = 1,
                     overflow   = TextOverflow.Ellipsis
                 )
@@ -647,7 +627,7 @@ private fun AnimalCard(animal: AnimalRecord) {
                     Text(
                         animal.rfidTag,
                         fontSize   = 12.sp,
-                        color      = TextSecondary,
+                        color      = TEXT_SECONDARY,
                         fontFamily = FontFamily.Monospace,
                         maxLines   = 1,
                         overflow   = TextOverflow.Ellipsis
@@ -665,7 +645,7 @@ private fun AnimalCard(animal: AnimalRecord) {
                     Text(
                         details,
                         fontSize = 11.sp,
-                        color    = TextSecondary,
+                        color    = TEXT_SECONDARY,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -701,7 +681,7 @@ private fun EmptyAnimalsState(message: String) {
     ) {
         Text(
             message,
-            color      = TextSecondary,
+            color      = TEXT_SECONDARY,
             textAlign  = TextAlign.Center,
             fontSize   = 14.sp,
             lineHeight = 22.sp
