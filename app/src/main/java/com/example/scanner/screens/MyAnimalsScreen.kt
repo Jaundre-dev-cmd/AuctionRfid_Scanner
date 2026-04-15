@@ -1,15 +1,12 @@
 package vet.buffalo.scanner.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,7 +27,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.stream.JsonReader
@@ -46,21 +42,7 @@ import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
 
-// ── Shared colours ────────────────────────────────────────────────────────────
-private val HEADER_BG   = Color(0xFF1A237E)
-private val ROW_ODD     = Color.White
-private val ROW_EVEN    = Color(0xFFF5F5F5)
 private val DIVIDER_CLR = Color(0xFFDDDDDD)
-
-// ── Animals table column widths ───────────────────────────────────────────────
-private val AN_NUM    = 36.dp
-private val AN_TAG    = 70.dp
-private val AN_RFID   = 150.dp
-private val AN_NAME   = 100.dp
-private val AN_BREED  = 110.dp
-private val AN_SEX    = 46.dp
-private val AN_DOB    = 100.dp
-private val AN_STATUS = 80.dp
 
 // ── Root screen ───────────────────────────────────────────────────────────────
 
@@ -584,142 +566,127 @@ private fun FarmAnimalsPage(
                     color    = TextSecondary,
                     fontSize = 12.sp
                 )
-                val hScroll = rememberScrollState()
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    stickyHeader { AnimalsHeader(hScroll) }
-                    itemsIndexed(farmAnimals, key = { _, a -> a.id }) { idx, animal ->
-                        AnimalRow(rowNum = idx + 1, animal = animal, isEven = idx % 2 == 1, hScroll = hScroll)
-                        HorizontalDivider(color = DIVIDER_CLR, thickness = 0.5.dp)
+                LazyColumn(
+                    modifier        = Modifier.fillMaxSize(),
+                    contentPadding  = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(farmAnimals, key = { _, a -> a.id }) { _, animal ->
+                        AnimalCard(animal)
                     }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
             }
         }
     }
 }
 
-// ── Animals table composables ─────────────────────────────────────────────────
+// ── Animal card ───────────────────────────────────────────────────────────────
 
 @Composable
-private fun AnimalsHeader(hScroll: ScrollState) {
-    Row(
-        modifier = Modifier
-            .horizontalScroll(hScroll)
-            .background(HEADER_BG)
-            .fillMaxWidth()
-    ) {
-        HCell("#",       AN_NUM)
-        HCell("Tag #",   AN_TAG)
-        HCell("RFID",    AN_RFID)
-        HCell("Name",    AN_NAME)
-        HCell("Breed",   AN_BREED)
-        HCell("Sex",     AN_SEX)
-        HCell("DOB",     AN_DOB)
-        HCell("Status",  AN_STATUS)
-    }
-}
-
-@Composable
-private fun AnimalRow(rowNum: Int, animal: AnimalRecord, isEven: Boolean, hScroll: ScrollState) {
-    Row(
-        modifier = Modifier
-            .horizontalScroll(hScroll)
-            .background(if (isEven) ROW_EVEN else ROW_ODD),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        DCell(rowNum.toString(), AN_NUM, muted = true, center = true)
-        DCell(
-            animal.visualTag ?: "—", AN_TAG,
-            bold  = !animal.visualTag.isNullOrBlank(),
-            color = if (!animal.visualTag.isNullOrBlank()) TextPrimary else TextSecondary
-        )
-        DCell(animal.rfidTag ?: "—", AN_RFID, mono = true, size = 11.sp)
-        DCell(animal.name ?: "—", AN_NAME)
-        DCell(animal.breed ?: "—", AN_BREED, size = 11.sp)
-        DCell(
-            animal.sex ?: "—", AN_SEX, center = true,
-            color = when (animal.sex) {
-                "M"  -> Color(0xFF1565C0)
-                "F"  -> Color(0xFFAD1457)
-                else -> TextSecondary
-            }
-        )
-        DCell(animal.dateOfBirth ?: "—", AN_DOB, size = 11.sp)
-        StatusChipCell(animal.status, AN_STATUS)
-    }
-}
-
-@Composable
-private fun StatusChipCell(status: String?, colWidth: Dp) {
-    val (bg, fg) = when (status?.lowercase()) {
+private fun AnimalCard(animal: AnimalRecord) {
+    val (statusBg, statusFg) = when (animal.status?.lowercase()) {
         "active"   -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
         "sold"     -> Color(0xFFFFF3E0) to Color(0xFFE65100)
         "deceased" -> Color(0xFFFFEBEE) to Color(0xFFC62828)
         "inactive" -> Color(0xFFF5F5F5) to TextSecondary
         else       -> Color(0xFFF5F5F5) to TextSecondary
     }
-    Box(
-        modifier = Modifier
-            .width(colWidth)
-            .padding(horizontal = 6.dp, vertical = 7.dp)
+
+    Card(
+        modifier  = Modifier.fillMaxWidth(),
+        colors    = CardDefaults.cardColors(containerColor = Color.White),
+        shape     = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Surface(shape = RoundedCornerShape(20.dp), color = bg) {
-            Text(
-                text       = status?.replaceFirstChar { it.uppercaseChar() } ?: "—",
-                fontSize   = 10.sp,
-                color      = fg,
-                fontWeight = FontWeight.SemiBold,
-                maxLines   = 1,
-                modifier   = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Animal icon / species initial avatar
+            val initial = (animal.species ?: animal.name ?: "A")
+                .firstOrNull()?.uppercase() ?: "A"
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(Primary.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    initial,
+                    color      = Primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize   = 18.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                // Primary label: tag name / visual tag / animal name
+                val primaryLabel = when {
+                    !animal.visualTag.isNullOrBlank() -> animal.visualTag
+                    !animal.name.isNullOrBlank()      -> animal.name
+                    else                              -> "Unnamed"
+                }
+                Text(
+                    primaryLabel,
+                    fontWeight = FontWeight.Bold,
+                    fontSize   = 16.sp,
+                    color      = TextPrimary,
+                    maxLines   = 1,
+                    overflow   = TextOverflow.Ellipsis
+                )
+
+                // RFID number — smaller, below the tag name
+                if (!animal.rfidTag.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        animal.rfidTag,
+                        fontSize   = 12.sp,
+                        color      = TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines   = 1,
+                        overflow   = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Extra detail row: species · sex · DOB
+                val details = listOfNotNull(
+                    animal.species,
+                    when (animal.sex) { "M" -> "Male"; "F" -> "Female"; else -> null },
+                    animal.dateOfBirth
+                ).joinToString(" · ")
+                if (details.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        details,
+                        fontSize = 11.sp,
+                        color    = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Status chip
+            if (animal.status != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(shape = RoundedCornerShape(20.dp), color = statusBg) {
+                    Text(
+                        animal.status.replaceFirstChar { it.uppercaseChar() },
+                        fontSize   = 10.sp,
+                        color      = statusFg,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier   = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
         }
     }
-}
-
-// ── Shared table cells ────────────────────────────────────────────────────────
-
-@Composable
-private fun HCell(label: String, width: Dp) {
-    Text(
-        text       = label.uppercase(),
-        fontSize   = 10.sp,
-        fontWeight = FontWeight.Bold,
-        color      = Color.White,
-        maxLines   = 1,
-        overflow   = TextOverflow.Ellipsis,
-        modifier   = Modifier
-            .width(width)
-            .padding(horizontal = 6.dp, vertical = 10.dp)
-    )
-}
-
-@Composable
-private fun DCell(
-    text   : String,
-    width  : Dp,
-    bold   : Boolean = false,
-    mono   : Boolean = false,
-    muted  : Boolean = false,
-    center : Boolean = false,
-    color  : Color   = Color.Unspecified,
-    size   : androidx.compose.ui.unit.TextUnit = 12.sp
-) {
-    Text(
-        text       = text,
-        fontSize   = size,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-        fontFamily = if (mono) FontFamily.Monospace else null,
-        color      = when {
-            color != Color.Unspecified -> color
-            muted -> TextSecondary
-            else  -> TextPrimary
-        },
-        maxLines   = 1,
-        overflow   = TextOverflow.Ellipsis,
-        textAlign  = if (center) TextAlign.Center else TextAlign.Start,
-        modifier   = Modifier
-            .width(width)
-            .padding(horizontal = 6.dp, vertical = 9.dp)
-    )
 }
 
 // ── Empty state ───────────────────────────────────────────────────────────────
