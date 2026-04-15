@@ -71,15 +71,6 @@ private val COL_LAT     = 108.dp
 private val COL_LNG     = 108.dp
 private val COL_DATE    = 110.dp
 
-// ── Animals column widths ─────────────────────────────────────────────────────
-private val AN_NUM    = 36.dp
-private val AN_TAG    = 70.dp
-private val AN_RFID   = 150.dp
-private val AN_NAME   = 100.dp
-private val AN_BREED  = 110.dp
-private val AN_SEX    = 46.dp
-private val AN_DOB    = 100.dp
-private val AN_STATUS = 80.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -139,7 +130,7 @@ fun MyScansScreen(
                 }
             )
         } else {
-            AnimalsTab(animals)
+            MyAnimalsScreen(animals)
         }
     }
 
@@ -397,102 +388,6 @@ private fun ScannedRow(
     }
 }
 
-// ── Tab 2: Animals ────────────────────────────────────────────────────────────
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun AnimalsTab(animals: List<AnimalRecord>) {
-    val hScroll = rememberScrollState()
-
-    if (animals.isEmpty()) {
-        EmptyState("No animals loaded yet.\nAnimals will appear here once synced from the server.")
-        return
-    }
-
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        stickyHeader { AnimalsHeader(hScroll) }
-        itemsIndexed(animals, key = { _, a -> a.id }) { idx, animal ->
-            AnimalRow(rowNum = idx + 1, animal = animal, isEven = idx % 2 == 1, hScroll = hScroll)
-            HorizontalDivider(color = DIVIDER_CLR, thickness = 0.5.dp)
-        }
-    }
-}
-
-@Composable
-private fun AnimalsHeader(hScroll: ScrollState) {
-    Row(
-        modifier = Modifier
-            .horizontalScroll(hScroll)
-            .background(HEADER_BG)
-            .fillMaxWidth()
-    ) {
-        HCell("#",       AN_NUM)
-        HCell("Tag #",   AN_TAG)
-        HCell("RFID",    AN_RFID)
-        HCell("Name",    AN_NAME)
-        HCell("Breed",   AN_BREED)
-        HCell("Sex",     AN_SEX)
-        HCell("DOB",     AN_DOB)
-        HCell("Status",  AN_STATUS)
-    }
-}
-
-@Composable
-private fun AnimalRow(rowNum: Int, animal: AnimalRecord, isEven: Boolean, hScroll: ScrollState) {
-    Row(
-        modifier = Modifier
-            .horizontalScroll(hScroll)
-            .background(if (isEven) ROW_EVEN else ROW_ODD),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        DCell(rowNum.toString(), AN_NUM, muted = true, center = true)
-        DCell(
-            animal.visualTag ?: "—", AN_TAG,
-            bold  = !animal.visualTag.isNullOrBlank(),
-            color = if (!animal.visualTag.isNullOrBlank()) TextPrimary else TextSecondary
-        )
-        DCell(animal.rfidTag ?: "—", AN_RFID, mono = true, size = 11.sp)
-        DCell(animal.name ?: "—", AN_NAME)
-        DCell(animal.breed ?: "—", AN_BREED, size = 11.sp)
-        DCell(
-            animal.sex ?: "—", AN_SEX, center = true,
-            color = when (animal.sex) {
-                "M"  -> Color(0xFF1565C0)
-                "F"  -> Color(0xFFAD1457)
-                else -> TextSecondary
-            }
-        )
-        DCell(animal.dateOfBirth ?: "—", AN_DOB, size = 11.sp)
-        StatusChipCell(animal.status, AN_STATUS)
-    }
-}
-
-@Composable
-private fun StatusChipCell(status: String?, colWidth: Dp) {
-    val (bg, fg) = when (status?.lowercase()) {
-        "active"   -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
-        "sold"     -> Color(0xFFFFF3E0) to Color(0xFFE65100)
-        "deceased" -> Color(0xFFFFEBEE) to Color(0xFFC62828)
-        "inactive" -> Color(0xFFF5F5F5) to TextSecondary
-        else       -> Color(0xFFF5F5F5) to TextSecondary
-    }
-    Box(
-        modifier = Modifier
-            .width(colWidth)
-            .padding(horizontal = 6.dp, vertical = 7.dp)
-    ) {
-        Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), color = bg) {
-            Text(
-                text       = status?.replaceFirstChar { it.uppercaseChar() } ?: "—",
-                fontSize   = 10.sp,
-                color      = fg,
-                fontWeight = FontWeight.SemiBold,
-                maxLines   = 1,
-                modifier   = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-            )
-        }
-    }
-}
 
 // ── Shared cells ──────────────────────────────────────────────────────────────
 

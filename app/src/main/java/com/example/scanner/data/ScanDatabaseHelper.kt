@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 23
+private const val DB_VERSION = 24
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -65,17 +65,21 @@ data class ScanSession(
 
 /**
  * A single animal record — populated from the server API.
- * The table is created now so it is ready to receive data when the API integration is built.
+ * id stores the server-side animal UUID (uuid field).
+ * animalId stores the numeric animal_id from the API.
+ * species is the common name from the species object (e.g. "Cattle").
  */
 data class AnimalRecord(
     val id: String,                    // server-side animal UUID
-    val rfidTag: String?,              // RFID ear-tag number
-    val visualTag: String?,            // printed tag number
+    val animalId: Long?,               // numeric animal_id from API
+    val rfidTag: String?,              // from animal_tags[0].tag_id
+    val visualTag: String?,            // from external_tags[0].animal_external_tag
     val name: String?,                 // animal name / identifier
+    val species: String?,              // e.g. "Cattle" from species.common_name
     val breed: String?,                // breed description
-    val sex: String?,                  // "M" / "F"
+    val sex: String?,                  // "M" / "F" (normalised from "male"/"female")
     val dateOfBirth: String?,          // ISO date string yyyy-MM-dd
-    val farmId: String?,               // which farm this animal belongs to
+    val farmId: String?,               // numeric farm_id stored as string
     val status: String?,               // active / inactive / sold / deceased
     val lastUpdated: Long              // unix ms — when this record was last fetched
 )
@@ -164,9 +168,11 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             """
             CREATE TABLE $TABLE_ANIMALS (
                 id TEXT PRIMARY KEY,
+                animal_id INTEGER,
                 rfid_tag TEXT,
                 visual_tag TEXT,
                 name TEXT,
+                species TEXT,
                 breed TEXT,
                 sex TEXT,
                 date_of_birth TEXT,
@@ -198,6 +204,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 province TEXT,
                 farm_name TEXT,
                 farm_number TEXT,
+                bunr_uuid TEXT,
                 cached_at INTEGER NOT NULL,
                 PRIMARY KEY (id, person_id)
             )
@@ -509,6 +516,25 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             db.execSQL("ALTER TABLE $TABLE_RFID_TAGS ADD COLUMN sex TEXT")
             db.execSQL("ALTER TABLE $TABLE_RFID_TAGS ADD COLUMN dob TEXT")
             db.execSQL("ALTER TABLE $TABLE_RFID_TAGS ADD COLUMN is_pregnant INTEGER")
+        }
+        if (oldVersion < 24) {
+            // Add bunr_uuid to farms — needed to call the animals-by-bunr API
+            try {
+                db.execSQL("ALTER TABLE $TABLE_FARMS ADD COLUMN bunr_uuid TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+            // Add animal_id (numeric) and species columns to animals table
+            try {
+                db.execSQL("ALTER TABLE $TABLE_ANIMALS ADD COLUMN animal_id INTEGER")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+            try {
+                db.execSQL("ALTER TABLE $TABLE_ANIMALS ADD COLUMN species TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
         }
     }
 
@@ -1141,23 +1167,45 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                result.add(
-                    AnimalRecord(
-                        id           = cursor.getString(cursor.getColumnIndexOrThrow("id")),
-                        rfidTag      = cursor.getString(cursor.getColumnIndexOrThrow("rfid_tag")),
-                        visualTag    = cursor.getString(cursor.getColumnIndexOrThrow("visual_tag")),
-                        name         = cursor.getString(cursor.getColumnIndexOrThrow("name")),
-                        breed        = cursor.getString(cursor.getColumnIndexOrThrow("breed")),
-                        sex          = cursor.getString(cursor.getColumnIndexOrThrow("sex")),
-                        dateOfBirth  = cursor.getString(cursor.getColumnIndexOrThrow("date_of_birth")),
-                        farmId       = cursor.getString(cursor.getColumnIndexOrThrow("farm_id")),
-                        status       = cursor.getString(cursor.getColumnIndexOrThrow("status")),
-                        lastUpdated  = cursor.getLong(cursor.getColumnIndexOrThrow("last_updated"))
-                    )
-                )
+                result.add(cursorToAnimalRecord(cursor))
             }
         }
         return result
+    }
+
+    /**
+     * Returns all animals cached for a specific farm, identified by the numeric farm_id.
+     */
+    fun getAnimalsForFarm(farmId: String): List<AnimalRecord> {
+        val result = mutableListOf<AnimalRecord>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM $TABLE_ANIMALS WHERE farm_id = ? ORDER BY last_updated DESC",
+            arrayOf(farmId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(cursorToAnimalRecord(cursor))
+            }
+        }
+        return result
+    }
+
+    private fun cursorToAnimalRecord(cursor: android.database.Cursor): AnimalRecord {
+        val animalIdIdx = cursor.getColumnIndex("animal_id")
+        val speciesIdx  = cursor.getColumnIndex("species")
+        return AnimalRecord(
+            id          = cursor.getString(cursor.getColumnIndexOrThrow("id")),
+            animalId    = if (animalIdIdx >= 0 && !cursor.isNull(animalIdIdx)) cursor.getLong(animalIdIdx) else null,
+            rfidTag     = cursor.getString(cursor.getColumnIndexOrThrow("rfid_tag")),
+            visualTag   = cursor.getString(cursor.getColumnIndexOrThrow("visual_tag")),
+            name        = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+            species     = if (speciesIdx >= 0 && !cursor.isNull(speciesIdx)) cursor.getString(speciesIdx) else null,
+            breed       = cursor.getString(cursor.getColumnIndexOrThrow("breed")),
+            sex         = cursor.getString(cursor.getColumnIndexOrThrow("sex")),
+            dateOfBirth = cursor.getString(cursor.getColumnIndexOrThrow("date_of_birth")),
+            farmId      = cursor.getString(cursor.getColumnIndexOrThrow("farm_id")),
+            status      = cursor.getString(cursor.getColumnIndexOrThrow("status")),
+            lastUpdated = cursor.getLong(cursor.getColumnIndexOrThrow("last_updated"))
+        )
     }
 
     /**
@@ -1169,9 +1217,11 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             TABLE_ANIMALS, null,
             ContentValues().apply {
                 put("id", animal.id)
+                if (animal.animalId != null) put("animal_id", animal.animalId) else putNull("animal_id")
                 if (animal.rfidTag != null) put("rfid_tag", animal.rfidTag) else putNull("rfid_tag")
                 if (animal.visualTag != null) put("visual_tag", animal.visualTag) else putNull("visual_tag")
                 if (animal.name != null) put("name", animal.name) else putNull("name")
+                if (animal.species != null) put("species", animal.species) else putNull("species")
                 if (animal.breed != null) put("breed", animal.breed) else putNull("breed")
                 if (animal.sex != null) put("sex", animal.sex) else putNull("sex")
                 if (animal.dateOfBirth != null) put("date_of_birth", animal.dateOfBirth) else putNull("date_of_birth")
@@ -1270,6 +1320,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                     if (f.province != null) put("province", f.province) else putNull("province")
                     if (f.farmName != null) put("farm_name", f.farmName) else putNull("farm_name")
                     if (f.farmNumber != null) put("farm_number", f.farmNumber) else putNull("farm_number")
+                    if (f.bunrUuid != null) put("bunr_uuid", f.bunrUuid) else putNull("bunr_uuid")
                     put("cached_at", now)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -1298,6 +1349,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                         if (f.province != null) put("province", f.province) else putNull("province")
                         if (f.farmName != null) put("farm_name", f.farmName) else putNull("farm_name")
                         if (f.farmNumber != null) put("farm_number", f.farmNumber) else putNull("farm_number")
+                        if (f.bunrUuid != null) put("bunr_uuid", f.bunrUuid) else putNull("bunr_uuid")
                         put("cached_at", now)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
@@ -1311,7 +1363,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
     fun getCachedFarmsForPerson(personId: Long): List<vet.buffalo.scanner.screens.FarmItem> {
         val result = mutableListOf<vet.buffalo.scanner.screens.FarmItem>()
         readableDatabase.rawQuery(
-            "SELECT id, name, owner, province, farm_name, farm_number FROM $TABLE_FARMS WHERE person_id = ? ORDER BY name ASC",
+            "SELECT id, name, owner, province, farm_name, farm_number, bunr_uuid FROM $TABLE_FARMS WHERE person_id = ? ORDER BY name ASC",
             arrayOf(personId.toString())
         ).use { cursor ->
             val idIdx      = cursor.getColumnIndexOrThrow("id")
@@ -1320,6 +1372,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val provIdx    = cursor.getColumnIndexOrThrow("province")
             val fnameIdx   = cursor.getColumnIndexOrThrow("farm_name")
             val fnumIdx    = cursor.getColumnIndexOrThrow("farm_number")
+            val uuidIdx    = cursor.getColumnIndex("bunr_uuid")
             while (cursor.moveToNext()) {
                 result.add(
                     vet.buffalo.scanner.screens.FarmItem(
@@ -1328,7 +1381,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                         owner      = if (cursor.isNull(ownerIdx)) null else cursor.getString(ownerIdx),
                         province   = if (cursor.isNull(provIdx)) null else cursor.getString(provIdx),
                         farmName   = if (cursor.isNull(fnameIdx)) null else cursor.getString(fnameIdx),
-                        farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx)
+                        farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx),
+                        bunrUuid   = if (uuidIdx < 0 || cursor.isNull(uuidIdx)) null else cursor.getString(uuidIdx)
                     )
                 )
             }
@@ -1344,7 +1398,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
     fun getAllCachedFarms(): Map<Long, List<vet.buffalo.scanner.screens.FarmItem>> {
         val result = mutableMapOf<Long, MutableList<vet.buffalo.scanner.screens.FarmItem>>()
         readableDatabase.rawQuery(
-            "SELECT id, person_id, name, owner, province, farm_name, farm_number FROM $TABLE_FARMS ORDER BY name ASC",
+            "SELECT id, person_id, name, owner, province, farm_name, farm_number, bunr_uuid FROM $TABLE_FARMS ORDER BY name ASC",
             null
         ).use { cursor ->
             val idIdx      = cursor.getColumnIndexOrThrow("id")
@@ -1354,6 +1408,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val provIdx    = cursor.getColumnIndexOrThrow("province")
             val fnameIdx   = cursor.getColumnIndexOrThrow("farm_name")
             val fnumIdx    = cursor.getColumnIndexOrThrow("farm_number")
+            val uuidIdx    = cursor.getColumnIndex("bunr_uuid")
             while (cursor.moveToNext()) {
                 val personId = cursor.getLong(pidIdx)
                 val farm = vet.buffalo.scanner.screens.FarmItem(
@@ -1362,7 +1417,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                     owner      = if (cursor.isNull(ownerIdx)) null else cursor.getString(ownerIdx),
                     province   = if (cursor.isNull(provIdx)) null else cursor.getString(provIdx),
                     farmName   = if (cursor.isNull(fnameIdx)) null else cursor.getString(fnameIdx),
-                    farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx)
+                    farmNumber = if (cursor.isNull(fnumIdx)) null else cursor.getString(fnumIdx),
+                    bunrUuid   = if (uuidIdx < 0 || cursor.isNull(uuidIdx)) null else cursor.getString(uuidIdx)
                 )
                 result.getOrPut(personId) { mutableListOf() }.add(farm)
             }

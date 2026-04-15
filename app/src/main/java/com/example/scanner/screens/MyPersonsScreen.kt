@@ -51,7 +51,8 @@ data class FarmItem(
     val owner: String?,
     val province: String?,
     val farmName: String?,
-    val farmNumber: String?
+    val farmNumber: String?,
+    val bunrUuid: String? = null   // bunr UUID — used to fetch animals via API
 )
 
 /**
@@ -628,21 +629,22 @@ private fun readBunrsArray(reader: JsonReader, out: MutableList<FarmItem>) {
     while (reader.hasNext()) {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue }
         reader.beginObject()
-        var bunrId: Long?    = null
+        var bunrId: Long?     = null
         var bunrName: String? = null
-        var owner: String?   = null
+        var bunrUuid: String? = null
+        var owner: String?    = null
         var province: String? = null
         var farmName: String? = null
-        var farmNr: String?  = null
+        var farmNr: String?   = null
         while (reader.hasNext()) {
             when (reader.nextName()) {
                 "id"       -> bunrId   = streamReadLong(reader)
+                "uuid"     -> bunrUuid = streamReadString(reader)
                 "name"     -> bunrName = streamReadString(reader)
                 "owner"    -> owner    = streamReadString(reader)
                 "province" -> province = streamReadString(reader)
                 // nested farms[] array carries farmname and farmnr
                 "farms"    -> readFirstFarm(reader)?.also { farmName = it.first; farmNr = it.second }
-                // skip person, features, geojson, uuid, etc. — not needed
                 else       -> reader.skipValue()
             }
         }
@@ -655,7 +657,8 @@ private fun readBunrsArray(reader: JsonReader, out: MutableList<FarmItem>) {
                     owner      = owner,
                     province   = province,
                     farmName   = farmName,
-                    farmNumber = farmNr
+                    farmNumber = farmNr,
+                    bunrUuid   = bunrUuid
                 )
             )
         }

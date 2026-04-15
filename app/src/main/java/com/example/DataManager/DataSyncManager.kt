@@ -9,6 +9,7 @@ import vet.buffalo.scanner.api.authApi
 import vet.buffalo.scanner.api.toUserProfile
 import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.data.ScanDatabaseHelper
+import vet.buffalo.scanner.screens.parseAnimals
 import vet.buffalo.scanner.screens.parsePersons
 
 /**
@@ -43,8 +44,14 @@ object DataSyncManager {
                 catch (e: Exception) { Log.w(TAG, "User profile sync error: ${e.message}") }
             }
             launch {
-                try { syncPersonsAndFarms(db) }
-                catch (e: Exception) { Log.w(TAG, "Persons/farms sync error: ${e.message}") }
+                // Persons/farms must complete first so farms table is populated before
+                // we iterate it to fetch animals per farm.
+                try {
+                    syncPersonsAndFarms(db)
+                    syncAnimalsForAllFarms(db)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Persons/farms/animals sync error: ${e.message}")
+                }
             }
             launch {
                 try { syncMedicines(db) }
@@ -114,5 +121,34 @@ object DataSyncManager {
         } else {
             Log.w(TAG, "searchMedicineType failed: ${resp.code()}")
         }
+    }
+
+    // ── Animals (per farm, using bunr UUID) ──────────────────────────────────
+    // Called after syncPersonsAndFarms so the farms table is already populated.
+    // Iterates every cached farm that has a bunr UUID and fetches its animals.
+    // Calls are sequential to avoid hammering the server.
+
+    private suspend fun syncAnimalsForAllFarms(db: ScanDatabaseHelper) {
+        val allFarmsMap = db.getAllCachedFarms()
+        var totalAnimals = 0
+        for ((_, farms) in allFarmsMap) {
+            for (farm in farms) {
+                val uuid = farm.bunrUuid ?: continue
+                try {
+                    val resp = authApi.getAnimalsByBunrUuid(uuid)
+                    if (resp.isSuccessful) {
+                        val animals = parseAnimals(resp.body())
+                        animals.forEach { db.upsertAnimal(it) }
+                        totalAnimals += animals.size
+                        Log.d(TAG, "Farm ${farm.name} (uuid=$uuid): cached ${animals.size} animals")
+                    } else {
+                        Log.w(TAG, "getAnimalsByBunrUuid failed for $uuid: ${resp.code()}")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Animals fetch error for farm ${farm.name}: ${e.message}")
+                }
+            }
+        }
+        Log.d(TAG, "Animals sync complete — $totalAnimals total animals cached")
     }
 }

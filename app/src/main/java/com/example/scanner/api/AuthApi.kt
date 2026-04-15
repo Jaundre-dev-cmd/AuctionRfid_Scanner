@@ -269,6 +269,16 @@ interface AuthApi {
     @GET("persons/get-user-persons")
     suspend fun getUserPersons(): Response<ResponseBody>
 
+    /**
+     * GET /animals/get-animals-by-isolation-id-and-bunr-uuid?uuid={bunrUuid}
+     * Returns all animals registered to a specific farm (bunr) identified by its UUID.
+     * Uses raw ResponseBody to allow streaming JSON parsing without buffering the full response.
+     */
+    @GET("animals/get-animals-by-isolation-id-and-bunr-uuid")
+    suspend fun getAnimalsByBunrUuid(
+        @Query("uuid") bunrUuid: String
+    ): Response<ResponseBody>
+
     @POST("qr-auth/initiate")
     suspend fun qrAuthInitiate(): Response<QrAuthInitiateResponse>
 
