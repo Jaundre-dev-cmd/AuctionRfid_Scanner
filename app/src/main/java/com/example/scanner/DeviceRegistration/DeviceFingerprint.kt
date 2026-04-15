@@ -38,7 +38,7 @@ object DeviceFingerprint {
     private const val KEY_FORMAT_VERSION = "fingerprint_format_version"
     private const val KEY_ID_SOURCE      = "fingerprint_id_source"
     // Bump when the fingerprint format changes so stale caches regenerate.
-    private const val FORMAT_VERSION     = "v4"
+    private const val FORMAT_VERSION     = "v5"
 
     /** Returns Pair(fingerprint_b64, fingerprintHash) — as stable as the hardware allows. */
     fun get(context: Context): Pair<String, String> {
@@ -70,8 +70,11 @@ object DeviceFingerprint {
             "${metrics.widthPixels}x${metrics.heightPixels}"
         } catch (_: Exception) { "0x0" }
 
-        // ── 3. Build the raw fingerprint string ───────────────────────────────
-        // Format: scanner_<hardwareId>||mobile||true||true||AndroidApp||Android||<lang>||<WxH>||<timezone>||<api>||1||<manufacturer>||<model>
+        // ── 3. Read SIM ICCID (stable per physical SIM card) ─────────────────
+        val iccid = SimCardReader.getIccid(context) ?: "unknown"
+
+        // ── 4. Build the raw fingerprint string ───────────────────────────────
+        // Format: scanner_<hardwareId>||mobile||true||true||AndroidApp||Android||<lang>||<WxH>||<timezone>||<api>||1||<manufacturer>||<model>||<iccid>
         val rawFingerprint = "scanner_$hardwareId" +
             "||mobile" +
             "||true" +
@@ -84,7 +87,8 @@ object DeviceFingerprint {
             "||$apiLevel" +
             "||1" +
             "||$manufacturer" +
-            "||$model"
+            "||$model" +
+            "||$iccid"
 
         val fingerprintB64 = android.util.Base64.encodeToString(
             rawFingerprint.toByteArray(),
