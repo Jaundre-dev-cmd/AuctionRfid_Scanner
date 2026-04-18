@@ -64,7 +64,7 @@ fun MyAnimalsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(
-                colors = listOf(PRIMARY_COLOR, Color(0xFF2F4F4F))
+                colors = listOf(PRIMARY_COLOR, Color(0xFF3F6F6F))
             ))
     ) {
         PersonsTab(onBack = onBack)
@@ -297,10 +297,6 @@ private fun PersonListCard(person: PersonItem, onClick: () -> Unit) {
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(person.email, fontSize = 13.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (!person.phone.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(person.phone, fontSize = 13.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
             }
 
             Icon(
@@ -425,10 +421,6 @@ private fun FarmListCard(farm: FarmItem, onClick: () -> Unit) {
                 if (!farm.owner.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(farm.owner, fontSize = 12.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (!farm.province.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(farm.province, fontSize = 11.sp, color = TEXT_SECONDARY, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Icon(
@@ -634,22 +626,6 @@ private fun AnimalCard(animal: AnimalRecord) {
                     )
                 }
 
-                // Extra detail row: species · sex · DOB
-                val details = listOfNotNull(
-                    animal.species,
-                    when (animal.sex) { "M" -> "Male"; "F" -> "Female"; else -> null },
-                    animal.dateOfBirth
-                ).joinToString(" · ")
-                if (details.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        details,
-                        fontSize = 11.sp,
-                        color    = TEXT_SECONDARY,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
             // Status chip

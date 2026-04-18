@@ -28,11 +28,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vet.buffalo.scanner.AppSection
 import vet.buffalo.scanner.BuildConfig
-import vet.buffalo.scanner.ui.theme.Primary
+import vet.buffalo.scanner.screens.ScanBgLight
+import vet.buffalo.scanner.screens.ScanBorder
+import vet.buffalo.scanner.screens.ScanCardBg
+import vet.buffalo.scanner.screens.ScanDivider
+import vet.buffalo.scanner.screens.ScanPrimary
+import vet.buffalo.scanner.screens.ScanSecondary
+import vet.buffalo.scanner.screens.ScanTextDark
+import vet.buffalo.scanner.screens.ScanTextLight
+import vet.buffalo.scanner.screens.ScanTextMuted
 
 @Composable
 internal fun HomeMenuScreen(
@@ -53,7 +62,7 @@ internal fun HomeMenuScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFE9E9E9))
+            .background(ScanBgLight)
     ) {
       Column(
         modifier = Modifier
@@ -67,178 +76,210 @@ internal fun HomeMenuScreen(
         if (isAddingToSession) {
             Text(
                 "Select a function to add",
-                color = Color(0xFF424242),
+                color = ScanTextDark,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 8.dp)
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val vaccDisabled = isAddingToSession && AppSection.VACCINATION in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Vaccinate",
-                icon = Icons.Default.Vaccines,
-                selected = AppSection.VACCINATION in selected,
-                onToggle = {
-                    if (!vaccDisabled) selected = if (AppSection.VACCINATION in selected)
-                        selected - AppSection.VACCINATION else selected + AppSection.VACCINATION
-                },
-                enabled = !vaccDisabled,
-                modifier = Modifier.weight(1f)
+        // ── Functions ───────────────────────────────────────────────────────────
+        if (!isAddingToSession) {
+            Text(
+                "Functions",
+                color = ScanTextDark,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 3.dp)
             )
-            val weightDisabled = isAddingToSession && AppSection.WEIGHT_IN in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Weight In",
-                icon = Icons.Default.MonitorWeight,
-                selected = AppSection.WEIGHT_IN in selected,
-                onToggle = {
-                    if (!weightDisabled) selected = if (AppSection.WEIGHT_IN in selected)
-                        selected - AppSection.WEIGHT_IN else selected + AppSection.WEIGHT_IN
-                },
-                enabled = !weightDisabled,
-                modifier = Modifier.weight(1f)
-            )
+            HorizontalDivider(color = ScanBorder, thickness = 1.dp)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val addTagDisabled = isAddingToSession && AppSection.ADD_TAG in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Add Tag",
-                icon = Icons.Default.NoteAdd,
-                selected = AppSection.ADD_TAG in selected,
-                onToggle = {
-                    if (!addTagDisabled) selected = if (AppSection.ADD_TAG in selected)
-                        selected - AppSection.ADD_TAG else selected + AppSection.ADD_TAG
-                },
-                enabled = !addTagDisabled,
-                modifier = Modifier.weight(1f)
-            )
-            val dobDisabled = isAddingToSession && AppSection.DOB in currentActiveFunctions
-            HomeFunctionCard(
-                title = "DOB",
-                icon = Icons.Default.AccessTime,
-                selected = AppSection.DOB in selected,
-                onToggle = {
-                    if (!dobDisabled) selected = if (AppSection.DOB in selected)
-                        selected - AppSection.DOB else selected + AppSection.DOB
-                },
-                enabled = !dobDisabled,
-                modifier = Modifier.weight(1f)
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                val vaccDisabled = isAddingToSession && AppSection.VACCINATION in currentActiveFunctions
+                HomeFunctionCard(
+                    title = "Vaccinate",
+                    icon = Icons.Default.Vaccines,
+                    selected = AppSection.VACCINATION in selected,
+                    onToggle = {
+                        if (!vaccDisabled) selected = if (AppSection.VACCINATION in selected)
+                            selected - AppSection.VACCINATION else selected + AppSection.VACCINATION
+                    },
+                    enabled = !vaccDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+                val weightDisabled = isAddingToSession && AppSection.WEIGHT_IN in currentActiveFunctions
+                HomeFunctionCard(
+                    title = "Weight In",
+                    icon = Icons.Default.MonitorWeight,
+                    selected = AppSection.WEIGHT_IN in selected,
+                    onToggle = {
+                        if (!weightDisabled) selected = if (AppSection.WEIGHT_IN in selected)
+                            selected - AppSection.WEIGHT_IN else selected + AppSection.WEIGHT_IN
+                    },
+                    enabled = !weightDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                val addTagDisabled = isAddingToSession && AppSection.ADD_TAG in currentActiveFunctions
+                HomeFunctionCard(
+                    title = "Add Tag",
+                    icon = Icons.Default.NoteAdd,
+                    selected = AppSection.ADD_TAG in selected,
+                    onToggle = {
+                        if (!addTagDisabled) selected = if (AppSection.ADD_TAG in selected)
+                            selected - AppSection.ADD_TAG else selected + AppSection.ADD_TAG
+                    },
+                    enabled = !addTagDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+                val dobDisabled = isAddingToSession && AppSection.DOB in currentActiveFunctions
+                HomeFunctionCard(
+                    title = "DOB",
+                    icon = Icons.Default.AccessTime,
+                    selected = AppSection.DOB in selected,
+                    onToggle = {
+                        if (!dobDisabled) selected = if (AppSection.DOB in selected)
+                            selected - AppSection.DOB else selected + AppSection.DOB
+                    },
+                    enabled = !dobDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                val groupsDisabled = isAddingToSession && AppSection.GROUPS in currentActiveFunctions
+                HomeFunctionCard(
+                    title = "Groups",
+                    icon = Icons.Default.Category,
+                    selected = AppSection.GROUPS in selected,
+                    onToggle = {
+                        if (!groupsDisabled) selected = if (AppSection.GROUPS in selected)
+                            selected - AppSection.GROUPS else selected + AppSection.GROUPS
+                    },
+                    enabled = !groupsDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isAddingToSession) {
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val groupsDisabled = isAddingToSession && AppSection.GROUPS in currentActiveFunctions
-            HomeFunctionCard(
-                title = "Groups",
-                icon = Icons.Default.Category,
-                selected = AppSection.GROUPS in selected,
-                onToggle = {
-                    if (!groupsDisabled) selected = if (AppSection.GROUPS in selected)
-                        selected - AppSection.GROUPS else selected + AppSection.GROUPS
-                },
-                enabled = !groupsDisabled,
-                modifier = Modifier.weight(1f)
+        // ── Data ────────────────────────────────────────────────────────────────
+        if (!isAddingToSession) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                "Data",
+                color = ScanTextDark,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 3.dp)
             )
-            if (!isAddingToSession) {
-                Card(
-                    onClick = onOpenMyScans,
-                    modifier = Modifier.weight(1f).height(140.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            HorizontalDivider(color = ScanBorder, thickness = 1.dp)
+
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
+                    Card(
+                        onClick = onOpenMyScans,
+                        modifier = Modifier.weight(1f).height(140.dp),
+                        colors = CardDefaults.cardColors(containerColor = ScanCardBg),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, ScanPrimary.copy(alpha = 0.3f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .size(58.dp)
-                                .background(Color(0xFFF3F3F3), CircleShape),
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                Icons.Default.List,
-                                contentDescription = null,
-                                tint = Primary,
-                                modifier = Modifier.size(32.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .background(ScanBgLight, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.List,
+                                    contentDescription = null,
+                                    tint = ScanPrimary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                            Text(
+                                "My Scans",
+                                color = ScanTextDark,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
                             )
                         }
-                        Text(
-                            "My Scans",
-                            color = Color.Black,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
+                    }
+                    Card(
+                        onClick = onOpenMyPersons,
+                        modifier = Modifier.weight(1f).height(140.dp),
+                        colors = CardDefaults.cardColors(containerColor = ScanCardBg),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, ScanPrimary.copy(alpha = 0.3f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .background(ScanBgLight, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = ScanPrimary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                            Text(
+                                "My Persons",
+                                color = ScanTextDark,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
             }
         }
 
-        if (!isAddingToSession) Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Card(
-                onClick = onOpenMyPersons,
-                modifier = Modifier.weight(1f).height(140.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.5.dp, Primary.copy(alpha = 0.3f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .background(Color(0xFFF3F3F3), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Person,
-                            contentDescription = null,
-                            tint = Primary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                    Text(
-                        "My Persons",
-                        color = Color.Black,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.weight(1f))
-        }
+        Spacer(modifier = Modifier.height(24.dp)) // Spacer before version
 
         Text(
             text = "v${BuildConfig.VERSION_NAME}",
-            color = Color(0xFF9E9E9E),
+            color = ScanTextMuted,
             fontSize = 11.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
@@ -252,30 +293,30 @@ internal fun HomeMenuScreen(
                       .fillMaxWidth()
                       .padding(horizontal = 16.dp, vertical = 12.dp)
                       .height(52.dp),
-                  colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                  colors = ButtonDefaults.buttonColors(containerColor = ScanPrimary),
                   shape = RoundedCornerShape(10.dp)
               ) {
                   Text(
                       "Add to Session (${selected.size})",
-                      color = Color.White,
+                      color = ScanTextLight,
                       fontWeight = FontWeight.Bold,
                       fontSize = 15.sp
                   )
               }
           }
       } else if (selected.isNotEmpty()) {
-          Button(
-              onClick = { onStart(selected) },
-              modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 16.dp, vertical = 12.dp)
-                  .height(52.dp),
-              colors = ButtonDefaults.buttonColors(containerColor = Primary),
-              shape = RoundedCornerShape(10.dp)
-          ) {
-              Text(
-                  "Start Session",
-                  color = Color.White,
+              Button(
+                  onClick = { onStart(selected) },
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 16.dp, vertical = 12.dp)
+                      .height(52.dp),
+                  colors = ButtonDefaults.buttonColors(containerColor = ScanPrimary),
+                  shape = RoundedCornerShape(10.dp)
+              ) {
+                  Text(
+                      "Start Session",
+                      color = ScanTextLight,
                   fontWeight = FontWeight.Bold,
                   fontSize = 15.sp
               )
@@ -300,7 +341,7 @@ internal fun TopBarStatusPill(label: String, isActive: Boolean) {
         )
         Text(
             text = label,
-            color = Color(0xFF616161),
+            color = ScanTextMuted,
             fontSize = 9.sp,
             lineHeight = 10.sp,
             fontWeight = FontWeight.SemiBold
@@ -321,10 +362,10 @@ private fun HomeFunctionCard(
         onClick = onToggle,
         modifier = modifier.height(140.dp).alpha(if (enabled) 1f else 0.38f),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) Primary else Color.White
+            containerColor = if (selected) ScanPrimary else ScanCardBg
         ),
         shape = RoundedCornerShape(12.dp),
-        border = if (selected) null else BorderStroke(1.dp, Color(0xFFEEEEEE)),
+        border = if (selected) null else BorderStroke(1.dp, ScanBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 6.dp else 2.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -339,7 +380,7 @@ private fun HomeFunctionCard(
                     modifier = Modifier
                         .size(58.dp)
                         .background(
-                            if (selected) Color.White.copy(alpha = 0.20f) else Color(0xFFF3F3F3),
+                            if (selected) ScanPrimary.copy(alpha = 0.20f) else ScanBgLight,
                             CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -347,13 +388,13 @@ private fun HomeFunctionCard(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (selected) Color.White else Primary,
+                        tint = if (selected) ScanTextLight else ScanPrimary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
                 Text(
                     text = title,
-                    color = if (selected) Color.White else Color.Black,
+                    color = if (selected) ScanTextLight else ScanTextDark,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -364,13 +405,13 @@ private fun HomeFunctionCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                         .size(22.dp)
-                        .background(Color.White.copy(alpha = 0.30f), CircleShape),
+                        .background(ScanPrimary.copy(alpha = 0.30f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.Check,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = ScanTextLight,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -392,12 +433,12 @@ internal fun HomePlaceholderCard(modifier: Modifier = Modifier) {
 @Composable
 internal fun StatusBar(hasGps: Boolean, hasSignal: Boolean, scanCount: Int) {
     val activeGreen = Color(0xFF2E7D32)
-    val activeGreenBg = Color(0xFFE8F5E9)
-    val countBlue = Primary
-    val countBlueBg = Color(0xFFE3F2FD)
-    val labelGray = Color(0xFF9E9E9E)
+    val activeGreenBg = ScanSecondary.copy(alpha = 0.1f)
+    val countBlue = ScanPrimary
+    val countBlueBg = ScanPrimary.copy(alpha = 0.1f)
+    val labelGray = ScanTextMuted
     Surface(
-        color = Color.White,
+        color = ScanCardBg,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -411,7 +452,7 @@ internal fun StatusBar(hasGps: Boolean, hasSignal: Boolean, scanCount: Int) {
                 StatusItem(
                     icon = Icons.Default.LocationOn,
                     iconTint = if (hasGps) activeGreen else labelGray,
-                    iconBg = if (hasGps) activeGreenBg else Color(0xFFF5F5F5),
+                    iconBg = if (hasGps) activeGreenBg else ScanBgLight,
                     label = "GPS",
                     value = if (hasGps) "ACTIVE" else "ACQUIRING",
                     valueColor = if (hasGps) activeGreen else labelGray
@@ -420,7 +461,7 @@ internal fun StatusBar(hasGps: Boolean, hasSignal: Boolean, scanCount: Int) {
                 StatusItem(
                     icon = Icons.Default.Wifi,
                     iconTint = if (hasSignal) activeGreen else labelGray,
-                    iconBg = if (hasSignal) activeGreenBg else Color(0xFFF5F5F5),
+                    iconBg = if (hasSignal) activeGreenBg else ScanBgLight,
                     label = "SIGNAL",
                     value = if (hasSignal) "ONLINE" else "OFFLINE",
                     valueColor = if (hasSignal) activeGreen else labelGray
@@ -431,10 +472,10 @@ internal fun StatusBar(hasGps: Boolean, hasSignal: Boolean, scanCount: Int) {
                     iconBg = countBlueBg,
                     label = "COUNT",
                     value = scanCount.toString(),
-                    valueColor = Color(0xFF212121)
+                    valueColor = ScanTextDark
                 )
             }
-            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+            HorizontalDivider(color = ScanDivider, thickness = 1.dp)
         }
     }
 }

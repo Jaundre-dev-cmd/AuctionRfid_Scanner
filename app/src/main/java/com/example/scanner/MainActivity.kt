@@ -79,6 +79,10 @@ import vet.buffalo.scanner.screens.FarmSelectionScreen
 import vet.buffalo.scanner.screens.FarmSelection
 import vet.buffalo.scanner.screens.HomeMenuScreen
 import vet.buffalo.scanner.screens.TopBarStatusPill
+import vet.buffalo.scanner.screens.LoadingScreen
+import vet.buffalo.scanner.screens.SyncStep
+import vet.buffalo.scanner.screens.SyncStepStatus
+import vet.buffalo.scanner.api.toUserProfile
 import vet.buffalo.scanner.DataManager.DataSyncManager
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
@@ -343,34 +347,146 @@ class MainActivity : ComponentActivity() {
                 var userLoggedIn by remember { mutableStateOf(sessionManager.isLoggedIn()) }
                 var showLoginScreen by remember { mutableStateOf(!userLoggedIn) }
                 var showQrAuthScreen by remember { mutableStateOf(false) }
+                // Loading / sync screen — shown after login while data is being fetched
+                var showLoadingScreen by remember { mutableStateOf(userLoggedIn) }
+                var syncSteps by remember {
+                    mutableStateOf(
+                        listOf(
+                            SyncStep("User Profile",       status = SyncStepStatus.PENDING),
+                            SyncStep("Persons & Farms",    status = SyncStepStatus.PENDING),
+                            SyncStep("Animals",            status = SyncStepStatus.PENDING),
+                            SyncStep("Medicines",          status = SyncStepStatus.PENDING),
+                            SyncStep("Medicine Types",     status = SyncStepStatus.PENDING)
+                        )
+                    )
+                }
+                var syncAllDone by remember { mutableStateOf(false) }
+
+                fun updateStep(index: Int, status: SyncStepStatus, detail: String = "") {
+                    syncSteps = syncSteps.toMutableList().also {
+                        it[index] = it[index].copy(status = status, detail = detail)
+                    }
+                }
+
                 val mainScope = androidx.compose.runtime.rememberCoroutineScope()
+
                 // Sequenced startup: OTA check runs first (alone on the wire), then
-                // data sync + device registration, then pending-scan retries are unlocked.
-                // This prevents 7+ concurrent API calls from overwhelming the server.
+                // data sync with visible per-step progress, then pending-scan retries unlocked.
                 androidx.compose.runtime.LaunchedEffect(userLoggedIn) {
                     if (userLoggedIn) {
+                        showLoadingScreen = true
+                        syncAllDone = false
+                        syncSteps = syncSteps.map { it.copy(status = SyncStepStatus.PENDING, detail = "") }
+
                         // Phase 1 — OTA version check (single lightweight GET, no competition)
                         var otaResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             OtaUpdateManager.checkForUpdate(context)
                         }
 
-                        // If the first attempt failed (e.g. server 500), wait briefly and retry
                         if (otaResult is UpdateResult.Error) {
                             Log.w("OtaUpdate", "First OTA check failed: ${(otaResult as UpdateResult.Error).message} — retrying in 5s")
                             kotlinx.coroutines.delay(5000L)
                             otaResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 OtaUpdateManager.checkForUpdate(context)
                             }
-                            if (otaResult is UpdateResult.Error) {
-                                Log.w("OtaUpdate", "Second OTA check also failed: ${(otaResult as UpdateResult.Error).message}")
-                            }
                         }
 
-                        // Phase 2 — data sync + device registration fire in parallel;
-                        //           OTA download (if needed) also runs in parallel since
-                        //           it uses a separate OkHttpClient with its own pool.
-                        DataSyncManager.syncAll(context, mainScope)
-                        DeviceRegistrationManager.ensureRegistered(context, mainScope)
+                        // Phase 2 — data sync with step-by-step progress reporting
+                        val db = vet.buffalo.scanner.data.ScanDatabaseHelper(context)
+                        val session = vet.buffalo.scanner.auth.SessionManager(context)
+
+                        // Step 0 — User profile
+                        updateStep(0, SyncStepStatus.IN_PROGRESS, "Fetching profile…")
+                        val profileOk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val resp = vet.buffalo.scanner.api.authApi.getMe()
+                                if (resp.isSuccessful) {
+                                    val profile = resp.body()?.toUserProfile()
+                                    if (profile != null) session.saveProfile(profile)
+                                    true
+                                } else false
+                            } catch (e: Exception) { false }
+                        }
+                        updateStep(0, if (profileOk) SyncStepStatus.DONE else SyncStepStatus.ERROR,
+                            if (profileOk) "Profile loaded" else "Could not load profile")
+
+                        // Step 1 — Persons & Farms
+                        updateStep(1, SyncStepStatus.IN_PROGRESS, "Fetching persons & farms…")
+                        val personCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
+                                if (resp.isSuccessful) {
+                                    val result = vet.buffalo.scanner.screens.parsePersons(resp.body())
+                                    db.cachePersons(result.persons)
+                                    db.cacheAllFarms(result.farmsByPersonId)
+                                    db.setPersonsSynced(true)
+                                    result.persons.size
+                                } else -1
+                            } catch (e: Exception) { -1 }
+                        }
+                        updateStep(1,
+                            if (personCount >= 0) SyncStepStatus.DONE else SyncStepStatus.ERROR,
+                            if (personCount >= 0) "$personCount persons synced" else "Could not load persons")
+
+                        // Step 2 — Animals (requires farms to be cached first)
+                        updateStep(2, SyncStepStatus.IN_PROGRESS, "Fetching animals…")
+                        val animalCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val allFarmsMap = db.getAllCachedFarms()
+                                var total = 0
+                                for ((_, farms) in allFarmsMap) {
+                                    for (farm in farms) {
+                                        val uuid = farm.bunrUuid ?: continue
+                                        try {
+                                            val resp = vet.buffalo.scanner.api.authApi.getAnimalsByBunrUuid(uuid)
+                                            if (resp.isSuccessful) {
+                                                val animals = vet.buffalo.scanner.screens.parseAnimals(resp.body())
+                                                animals.forEach { db.upsertAnimal(it) }
+                                                total += animals.size
+                                            }
+                                        } catch (_: Exception) {}
+                                    }
+                                }
+                                total
+                            } catch (e: Exception) { -1 }
+                        }
+                        updateStep(2,
+                            if (animalCount >= 0) SyncStepStatus.DONE else SyncStepStatus.ERROR,
+                            if (animalCount >= 0) "$animalCount animals synced" else "Could not load animals")
+
+                        // Step 3 — Medicines
+                        updateStep(3, SyncStepStatus.IN_PROGRESS, "Fetching medicines…")
+                        val medicineCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val resp = vet.buffalo.scanner.api.authApi.getMedicinesList()
+                                if (resp.isSuccessful) {
+                                    val medicines = resp.body()?.data ?: emptyList()
+                                    db.cacheMedicines(medicines)
+                                    medicines.size
+                                } else -1
+                            } catch (e: Exception) { -1 }
+                        }
+                        updateStep(3,
+                            if (medicineCount >= 0) SyncStepStatus.DONE else SyncStepStatus.ERROR,
+                            if (medicineCount >= 0) "$medicineCount medicines synced" else "Could not load medicines")
+
+                        // Step 4 — Medicine types
+                        updateStep(4, SyncStepStatus.IN_PROGRESS, "Fetching medicine types…")
+                        val typeCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val resp = vet.buffalo.scanner.api.authApi.searchMedicineType()
+                                if (resp.isSuccessful) {
+                                    val types = resp.body()?.data?.data ?: emptyList()
+                                    db.cacheMedicineTypes(types)
+                                    types.size
+                                } else -1
+                            } catch (e: Exception) { -1 }
+                        }
+                        updateStep(4,
+                            if (typeCount >= 0) SyncStepStatus.DONE else SyncStepStatus.ERROR,
+                            if (typeCount >= 0) "$typeCount types synced" else "Could not load types")
+
+                        // OTA download runs alongside transition to home
                         if (otaResult is UpdateResult.UpdateAvailable) {
                             mainScope.launch {
                                 updateInfo.value = otaResult as UpdateResult.UpdateAvailable
@@ -386,6 +502,13 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+
+                        DeviceRegistrationManager.ensureRegistered(context, mainScope)
+
+                        // All steps done — show success then navigate to home
+                        syncAllDone = true
+                        kotlinx.coroutines.delay(1800L)
+                        showLoadingScreen = false
 
                         // Phase 3 — allow pending-scan retries now that critical calls are done
                         startupCompleted = true
@@ -926,15 +1049,25 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    if (showLoadingScreen) {
+                        LoadingScreen(
+                            steps   = syncSteps,
+                            allDone = syncAllDone,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
                     if (showLoginScreen) {
                         if (showQrAuthScreen) {
                             QrAuthScreen(
                                 sessionManager = sessionManager,
                                 onLoginSuccess = {
-                                    // Set showLoginScreen false FIRST so Compose never
-                                    // briefly renders ProfileScreen between state changes
                                     showLoginScreen = false
                                     showQrAuthScreen = false
+                                    syncSteps = syncSteps.map {
+                                        it.copy(status = SyncStepStatus.PENDING, detail = "")
+                                    }
+                                    syncAllDone = false
                                     userLoggedIn = true
                                     selectedSection = AppSection.HOME
                                 },
@@ -963,8 +1096,13 @@ class MainActivity : ComponentActivity() {
                                 sessionManager = sessionManager,
                                 onDismiss = {
                                     if (sessionManager.isLoggedIn()) {
-                                        userLoggedIn = true
                                         showLoginScreen = false
+                                        // Reset sync steps for fresh login
+                                        syncSteps = syncSteps.map {
+                                            it.copy(status = SyncStepStatus.PENDING, detail = "")
+                                        }
+                                        syncAllDone = false
+                                        userLoggedIn = true
                                         selectedSection = AppSection.HOME
                                     }
                                 },

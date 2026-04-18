@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 // ── Buffalo Vet – shared app colour palette ───────────────────────────────────
 
 /** Deep teal – primary surfaces, top bars, gradients */
-val ScanPrimary      = Color(0xFF1F353D)
+val ScanPrimary      = Color(0xFF2F5B5E)
 
 /** Mid teal – accents, icons, selected indicators */
 val ScanSecondary    = Color(0xFF2F5B5E)
@@ -20,7 +20,7 @@ val ScanTextMuted    = Color(0xFF8A8A8A)
 val ScanTextDark     = Color(0xFF333333)
 
 /** Page background (light screens) */
-val ScanBgLight      = Color(0xFFF5F5F5)
+val ScanBgLight      = Color(0xFFFAFAFA)
 
 /** Card surface colour */
 val ScanCardBg       = Color(0xFFFFFFFF)
