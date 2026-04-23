@@ -112,12 +112,20 @@ object OtaUpdateManager {
                 apkFile.outputStream().use { output ->
                     val buffer = ByteArray(8 * 1024)
                     var downloaded = 0L
+                    var lastReportedPct = -1
                     var bytes: Int
                     while (input.read(buffer).also { bytes = it } != -1) {
                         output.write(buffer, 0, bytes)
                         downloaded += bytes
-                        if (contentLength > 0) {
-                            val pct = (downloaded * 100 / contentLength).toInt()
+                        val pct = if (contentLength > 0) {
+                            (downloaded * 100 / contentLength).toInt()
+                        } else {
+                            // Content-Length unknown — emit -1 so the UI can show
+                            // an indeterminate indicator instead of a stale 0%.
+                            -1
+                        }
+                        if (pct != lastReportedPct) {
+                            lastReportedPct = pct
                             withContext(Dispatchers.Main) { onProgress(pct) }
                         }
                     }
@@ -126,11 +134,11 @@ object OtaUpdateManager {
 
             Log.d(TAG, "Download complete — file size: ${apkFile.length()} bytes → launching installer")
             setApkDownloaded(context, true)
-            withContext(Dispatchers.Main) {
+            val installerLaunched = withContext(Dispatchers.Main) {
                 onProgress(100)
                 installApk(context, apkFile)
             }
-            true
+            installerLaunched
 
         } catch (e: Exception) {
             Log.e(TAG, "downloadAndInstall error: ${e.message}", e)
@@ -223,7 +231,11 @@ object OtaUpdateManager {
             .apply()
     }
 
-    private fun installApk(context: Context, apkFile: File) {
+    /**
+     * Returns true if the system installer intent was successfully launched,
+     * false if the permission was missing (user sent to settings) or an error occurred.
+     */
+    private fun installApk(context: Context, apkFile: File): Boolean {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!context.packageManager.canRequestPackageInstalls()) {
@@ -237,7 +249,7 @@ object OtaUpdateManager {
                         .setData(Uri.parse("package:${context.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(settingsIntent)
-                    return
+                    return false
                 }
             }
 
@@ -262,6 +274,7 @@ object OtaUpdateManager {
 
             Log.d(TAG, "Launching installer for ${apkFile.absolutePath} (${apkFile.length()} bytes)")
             context.startActivity(intent)
+            return true
         } catch (e: Exception) {
             Log.e(TAG, "installApk failed: ${e.message}", e)
             android.widget.Toast.makeText(
@@ -269,6 +282,7 @@ object OtaUpdateManager {
                 "Could not open installer: ${e.message}",
                 android.widget.Toast.LENGTH_LONG
             ).show()
+            return false
         }
     }
 }

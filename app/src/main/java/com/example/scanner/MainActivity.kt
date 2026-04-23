@@ -676,7 +676,11 @@ class MainActivity : ComponentActivity() {
                                             fontSize = 13.sp
                                         )
                                         Text(
-                                            text = if (downloading) "Downloading… $progress%" else "Preparing download…",
+                                            text = when {
+                                                !downloading -> "Preparing download…"
+                                                progress < 0 -> "Downloading…"
+                                                else -> "Downloading… $progress%"
+                                            },
                                             color = Color(0xFFBBDEFB),
                                             fontSize = 12.sp
                                         )
