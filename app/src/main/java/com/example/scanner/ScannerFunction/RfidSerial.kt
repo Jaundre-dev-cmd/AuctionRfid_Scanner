@@ -172,5 +172,19 @@ class RfidSerial(
         }
     }
 
+    /** Distinct duplicate feedback: two hardware beeps, no extra RFID read command. */
+    fun beepDuplicate() {
+        val h = helper ?: return
+        Thread({
+            try {
+                h.sendBeepOnly()
+                Thread.sleep(120)
+                h.sendBeepOnly()
+            } catch (e: Exception) {
+                Log.w(TAG, "Duplicate beep failed", e)
+            }
+        }, "RfidSerial-DuplicateBeep").start()
+    }
+
     fun isOpen(): Boolean = helper != null
 }

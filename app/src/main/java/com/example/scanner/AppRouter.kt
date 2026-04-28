@@ -16,6 +16,7 @@ enum class AppSection(val title: String) {
     VACCINE_SELECTION(""),
     VACCINATION(""),
     WEIGHT_IN("Weight In"),
+    COUNT("Count"),
     MY_SCANS("My Scans"),
     MY_PERSONS("My Persons"),
     ADD_TAG("Add Tag"),

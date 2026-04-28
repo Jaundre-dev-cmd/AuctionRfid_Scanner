@@ -74,6 +74,12 @@ class SerialHelper {
         send(READ_CMD)
     }
 
+    /** Sends only the hardware beep command without starting another RFID read. */
+    @Throws(IOException::class)
+    fun sendBeepOnly() {
+        send(BEEP_CMD)
+    }
+
     private inner class ReadThread : Runnable {
         override fun run() {
             val buffer = ByteArray(256)

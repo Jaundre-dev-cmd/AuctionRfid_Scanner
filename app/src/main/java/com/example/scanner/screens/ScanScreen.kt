@@ -111,6 +111,11 @@ fun ScanScreen(
     scannerReady: Boolean,
     selectedVaccine: String = "",
     activeModes: List<String> = emptyList(),
+    countTotal: Int? = null,
+    countScanned: Int = 0,
+    countRemaining: Int = 0,
+    countFarmName: String? = null,
+    countRemainingTags: List<String> = emptyList(),
     onRemoveFunction: (String) -> Unit = {},
     onAddFunction: () -> Unit = {},
     onTriggerScan: () -> Unit = {}
@@ -119,6 +124,7 @@ fun ScanScreen(
     val gpsLocation = locationState.value
     val manual = manualLocationState.value
     val hasLocation = gpsLocation != null || manual != null
+    val isCountMode = countTotal != null
     val context = LocalContext.current
     var showManualLocationDialog by remember { mutableStateOf(false) }
     var showRenameMarkDialog by remember { mutableStateOf(false) }
@@ -142,7 +148,7 @@ fun ScanScreen(
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFE9E9E9))) {
 
         // Active session modes bar — inline expandable panel, no popup so system bars stay hidden
-        if (selectedVaccine.isNotBlank() || activeModes.isNotEmpty()) {
+        if (!isCountMode && (selectedVaccine.isNotBlank() || activeModes.isNotEmpty())) {
             var showExpanded by remember { mutableStateOf(false) }
             val allChips = buildList {
                 if (selectedVaccine.isNotBlank()) add(Pair(selectedVaccine, true))
@@ -301,6 +307,16 @@ fun ScanScreen(
             )
         }
 
+        if (countTotal != null) {
+            CountSummaryCard(
+                farmName = countFarmName,
+                total = countTotal,
+                scanned = countScanned,
+                remaining = countRemaining,
+                remainingTags = countRemainingTags
+            )
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -315,6 +331,7 @@ fun ScanScreen(
                     index = index + 1,
                     tag = tag,
                     pendingAlpha = pendingAlpha,
+                    isCountMode = isCountMode,
                     onDelete = { onDeleteTag(tag.id) },
                     onEdit = { onEditTag(tag) }
                 )
@@ -506,10 +523,112 @@ private fun formatLocation(lat: Double?, lng: Double?): String? {
 }
 
 @Composable
+private fun CountSummaryCard(
+    farmName: String?,
+    total: Int,
+    scanned: Int,
+    remaining: Int,
+    remainingTags: List<String>
+) {
+    var showRemainingDialog by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        color = Color.White,
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = farmName?.let { "Counting: $it" } ?: "Counting animals",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CountStat(label = "Total", value = total, modifier = Modifier.weight(1f))
+                CountStat(label = "Scanned", value = scanned, modifier = Modifier.weight(1f))
+                CountStat(
+                    label = "Left",
+                    value = remaining,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showRemainingDialog = true }
+                )
+            }
+            if (total == 0) {
+                Text(
+                    text = "No cached animals found for this farm",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+
+    if (showRemainingDialog) {
+        AlertDialog(
+            onDismissRequest = { showRemainingDialog = false },
+            confirmButton = {
+                TextButton(onClick = { showRemainingDialog = false }) {
+                    Text("Close")
+                }
+            },
+            title = { Text("Tags left to scan") },
+            text = {
+                if (remainingTags.isEmpty()) {
+                    Text("No tags left to scan.", color = TextSecondary)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        remainingTags.take(80).forEach { tag ->
+                            Text(tag, color = TextPrimary, fontSize = 13.sp)
+                        }
+                        if (remainingTags.size > 80) {
+                            Text(
+                                "+${remainingTags.size - 80} more",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CountStat(
+    label: String,
+    value: Int,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    Column(
+        modifier = modifier
+            .background(Primary.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        Text(value.toString(), color = Primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun NumberedTagRow(
     index: Int,
     tag: ScannedTag,
     pendingAlpha: Float,
+    isCountMode: Boolean = false,
     onDelete: () -> Unit = {},
     onEdit: () -> Unit = {}
 ) {
@@ -517,7 +636,7 @@ private fun NumberedTagRow(
 
     // Status bar colour — drives the left accent bar on the card.
     // pendingAlpha is hoisted to ScanScreen so all rows share one animation.
-    val statusBarColor = when (tag.syncStatus) {
+    val statusBarColor = if (isCountMode) Primary else when (tag.syncStatus) {
         SyncStatus.SYNCED  -> Color(0xFF2E7D32)
         SyncStatus.FAILED,
         SyncStatus.PENDING -> Color(0xFFF57F17).copy(alpha = pendingAlpha)
@@ -575,29 +694,38 @@ private fun NumberedTagRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Animated sync status icon
-                    AnimatedContent(
-                        targetState = tag.syncStatus,
-                        transitionSpec = {
-                            (fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.7f)) togetherWith
-                            (fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.7f))
-                        },
-                        label = "syncIcon"
-                    ) { status ->
-                        when (status) {
-                            SyncStatus.SYNCED -> Icon(
-                                Icons.Default.CheckCircle,
-                                contentDescription = "Synced",
-                                tint = Color(0xFF2E7D32),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            SyncStatus.FAILED,
-                            SyncStatus.PENDING -> Icon(
-                                Icons.Default.HourglassBottom,
-                                contentDescription = "Pending",
-                                tint = Color(0xFFF57F17),
-                                modifier = Modifier.size(18.dp).alpha(pendingAlpha)
-                            )
+                    if (isCountMode) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "Counted",
+                            tint = Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        // Animated sync status icon
+                        AnimatedContent(
+                            targetState = tag.syncStatus,
+                            transitionSpec = {
+                                (fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.7f)) togetherWith
+                                (fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.7f))
+                            },
+                            label = "syncIcon"
+                        ) { status ->
+                            when (status) {
+                                SyncStatus.SYNCED -> Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = "Synced",
+                                    tint = Color(0xFF2E7D32),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                SyncStatus.FAILED,
+                                SyncStatus.PENDING -> Icon(
+                                    Icons.Default.HourglassBottom,
+                                    contentDescription = "Pending",
+                                    tint = Color(0xFFF57F17),
+                                    modifier = Modifier.size(18.dp).alpha(pendingAlpha)
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
@@ -609,7 +737,7 @@ private fun NumberedTagRow(
             // ── Row 2: sex + vaccine + weight + DOB pills ────────────────
             val hasVaccine = tag.vaccineName != null
             val hasWeight = tag.weight != null
-            val hasSex = tag.sex != null
+            val hasSex = !isCountMode && tag.sex != null
             if (hasSex || hasVaccine || hasWeight) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

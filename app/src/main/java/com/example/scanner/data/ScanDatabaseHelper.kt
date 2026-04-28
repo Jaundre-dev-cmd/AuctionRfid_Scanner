@@ -1189,6 +1189,29 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
         return result
     }
 
+    /**
+     * Finds a cached API animal by RFID tag across all farms available to the user.
+     * The scanner normalises tags to digit-only values, but the API can return tags
+     * with spaces, so compare both the raw value and a space-stripped value.
+     */
+    fun findAnimalByRfidTag(tagId: String): AnimalRecord? {
+        val normalized = tagId.filter { it.isDigit() }.ifBlank { tagId.trim() }
+        readableDatabase.rawQuery(
+            """
+            SELECT *
+            FROM $TABLE_ANIMALS
+            WHERE rfid_tag = ?
+               OR REPLACE(rfid_tag, ' ', '') = ?
+            ORDER BY last_updated DESC
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(tagId, normalized)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            return cursorToAnimalRecord(cursor)
+        }
+    }
+
     private fun cursorToAnimalRecord(cursor: android.database.Cursor): AnimalRecord {
         val animalIdIdx = cursor.getColumnIndex("animal_id")
         val speciesIdx  = cursor.getColumnIndex("species")

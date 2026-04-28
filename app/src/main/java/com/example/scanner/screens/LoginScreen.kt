@@ -44,6 +44,7 @@ import vet.buffalo.scanner.auth.getFirebaseIdTokenFromResult
 import vet.buffalo.scanner.auth.getGoogleSignInIntent
 import vet.buffalo.scanner.auth.getGoogleWebClientId
 import vet.buffalo.scanner.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -127,6 +128,7 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
+                    .imePadding()
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -239,7 +241,15 @@ fun LoginScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) onKeepBarsHidden() },
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                onKeepBarsHidden()
+                                scope.launch {
+                                    delay(120)
+                                    scrollState.animateScrollTo((scrollState.maxValue * 0.55f).toInt())
+                                }
+                            }
+                        },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -271,7 +281,15 @@ fun LoginScreen(
                     onValueChange = { password = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) onKeepBarsHidden() },
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                onKeepBarsHidden()
+                                scope.launch {
+                                    delay(120)
+                                    scrollState.animateScrollTo((scrollState.maxValue * 0.72f).toInt())
+                                }
+                            }
+                        },
                     singleLine = true,
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

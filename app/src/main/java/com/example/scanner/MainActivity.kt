@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import vet.buffalo.scanner.auth.SessionManager
+import vet.buffalo.scanner.data.AnimalRecord
 import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.data.ScanExporter
 import vet.buffalo.scanner.data.ScanSession
@@ -171,6 +172,12 @@ class MainActivity : ComponentActivity() {
     private val dobActive = mutableStateOf(false)
     /** True when Groups mode is active — shows the group navigation bar on the scan screen. */
     private val groupsActive = mutableStateOf(false)
+    /** True when Count mode is active — scan tags only count animals for the selected farm. */
+    private val countModeActive = mutableStateOf(false)
+    private val selectedCountFarmId = mutableStateOf<String?>(null)
+    private val countFarmAnimals = mutableStateListOf<AnimalRecord>()
+    private val countedAnimalTagIds = mutableStateOf(setOf<String>())
+    private val countScannedTags = mutableStateListOf<ScannedTag>()
 
     /** True only when the Vaccinate function is active in the current scanning session. */
     private val vaccinateActive = mutableStateOf(false)
@@ -346,6 +353,7 @@ class MainActivity : ComponentActivity() {
                     dobActive.value = AppSection.DOB in activeFunctions && inScanScreen
                     groupsActive.value = AppSection.GROUPS in activeFunctions && inScanScreen
                     vaccinateActive.value = AppSection.VACCINATION in activeFunctions && inScanScreen
+                    countModeActive.value = AppSection.COUNT in activeFunctions && inScanScreen
                 }
                 // Declared here so they're accessible from both the ScanScreen call and the dialogs below
                 var showManualAddDialog by remember { mutableStateOf(false) }
@@ -736,6 +744,12 @@ class MainActivity : ComponentActivity() {
                                             selectedMedicineTypeId.value = 0L
                                             selectedMedicineTypeName.value = ""
                                         }
+                                        if (AppSection.COUNT !in functions) {
+                                            selectedCountFarmId.value = null
+                                            countFarmAnimals.clear()
+                                            countedAnimalTagIds.value = emptySet()
+                                            countScannedTags.clear()
+                                        }
                                         activeSessionId.value = null
                                         selectedSection = AppSection.FARM_SELECTION
                                     },
@@ -766,7 +780,20 @@ class MainActivity : ComponentActivity() {
                                             "Farm assignment: person_id=${farmSelection.personId} bunr_id=${farmSelection.bunrId} (${farmSelection.personName} / ${farmSelection.bunrName})"
                                         )
                                         activeFunctions = pendingFunctions
-                                        if (AppSection.VACCINATION in pendingFunctions) {
+                                        if (AppSection.COUNT in pendingFunctions) {
+                                            selectedCountFarmId.value = farmSelection.bunrId.toString()
+                                            countFarmAnimals.clear()
+                                            countedAnimalTagIds.value = emptySet()
+                                            countScannedTags.clear()
+                                            lifecycleScope.launch {
+                                                val animals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    scanDb.getAnimalsForFarm(farmSelection.bunrId.toString())
+                                                }
+                                                countFarmAnimals.clear()
+                                                countFarmAnimals.addAll(animals)
+                                                selectedSection = AppSection.VACCINATION
+                                            }
+                                        } else if (AppSection.VACCINATION in pendingFunctions) {
                                             selectedSection = AppSection.MEDICINE_TYPE_SELECTION
                                         } else {
                                             selectedSection = AppSection.VACCINATION
@@ -777,10 +804,13 @@ class MainActivity : ComponentActivity() {
                                         selectedBunrId.value     = null
                                         selectedPersonName.value = null
                                         selectedFarmName.value   = null
-                                        activeFunctions = pendingFunctions
-                                        if (AppSection.VACCINATION in pendingFunctions) {
+                                        if (AppSection.COUNT in pendingFunctions) {
+                                            Toast.makeText(this@MainActivity, "Please select a farm to count animals", Toast.LENGTH_SHORT).show()
+                                        } else if (AppSection.VACCINATION in pendingFunctions) {
+                                            activeFunctions = pendingFunctions
                                             selectedSection = AppSection.MEDICINE_TYPE_SELECTION
                                         } else {
+                                            activeFunctions = pendingFunctions
                                             selectedSection = AppSection.VACCINATION
                                         }
                                     }
@@ -811,12 +841,26 @@ class MainActivity : ComponentActivity() {
                                                 AppSection.ADD_TAG -> "Add Tag"
                                                 AppSection.DOB -> "DOB"
                                                 AppSection.GROUPS -> "Groups"
+                                                AppSection.COUNT -> "Count"
                                                 else -> null
                                             }
                                         },
-                                    scannedTags = scannedTags,
+                                    countTotal = if (AppSection.COUNT in activeFunctions) countFarmAnimals.size else null,
+                                    countScanned = countedAnimalTagIds.value.size,
+                                    countRemaining = (countFarmAnimals.size - countedAnimalTagIds.value.size).coerceAtLeast(0),
+                                    countFarmName = selectedFarmName.value,
+                                    countRemainingTags = if (AppSection.COUNT in activeFunctions) {
+                                        countFarmAnimals
+                                            .filter { normalizeForCount(it.rfidTag) !in countedAnimalTagIds.value }
+                                            .map { it.visualTag ?: it.rfidTag ?: it.name ?: "Unknown tag" }
+                                    } else emptyList(),
+                                    scannedTags = if (AppSection.COUNT in activeFunctions) countScannedTags else scannedTags,
                                     onDeleteTag = { tagId ->
-                                        scannedTags.removeAll { it.id == tagId }
+                                        if (AppSection.COUNT in activeFunctions) {
+                                            countScannedTags.removeAll { it.id == tagId }
+                                        } else {
+                                            scannedTags.removeAll { it.id == tagId }
+                                        }
                                     },
                                     onEditTag = { tag -> editingTag = tag },
                                     locationState = latestLocation,
@@ -845,6 +889,13 @@ class MainActivity : ComponentActivity() {
                                             "Add Tag"   -> activeFunctions = activeFunctions - AppSection.ADD_TAG
                                             "DOB"       -> activeFunctions = activeFunctions - AppSection.DOB
                                             "Groups"    -> activeFunctions = activeFunctions - AppSection.GROUPS
+                                            "Count"     -> {
+                                                activeFunctions = activeFunctions - AppSection.COUNT
+                                                selectedCountFarmId.value = null
+                                                countFarmAnimals.clear()
+                                                countedAnimalTagIds.value = emptySet()
+                                                countScannedTags.clear()
+                                            }
                                         }
                                         if (activeFunctions.isEmpty()) {
                                             selectedSection = AppSection.HOME
@@ -855,8 +906,12 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onAddFunction = {
-                                        addingFunctionToSession = true
-                                        selectedSection = AppSection.HOME
+                                        if (AppSection.COUNT in activeFunctions) {
+                                            Toast.makeText(this@MainActivity, "Count is a standalone mode", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            addingFunctionToSession = true
+                                            selectedSection = AppSection.HOME
+                                        }
                                     },
                                     showMarkBar = AppSection.GROUPS in activeFunctions,
                                     currentMarkNumber = currentMarkNumber.value,
@@ -887,6 +942,7 @@ class MainActivity : ComponentActivity() {
                                 AppSection.ADD_TAG -> { /* routes through VACCINATION */ }
                                 AppSection.DOB -> { /* routes through VACCINATION */ }
                                 AppSection.GROUPS -> { /* routes through VACCINATION */ }
+                                AppSection.COUNT -> { /* routes through VACCINATION */ }
                                 AppSection.MY_SCANS -> MyScansScreen(
                                     allScans = allScansFlat,
                                     animals = animalsForDisplay,
@@ -1348,6 +1404,27 @@ class MainActivity : ComponentActivity() {
         playScanTone()
     }
 
+    private fun duplicateScanFeedback() {
+        rfidSerial.beepDuplicate()
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator != null && vibrator.hasVibrator()) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 80, 80, 80), -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(longArrayOf(0, 80, 80, 80), -1)
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
     private fun playScanTone() { /* sound removed */ }
 
     private fun updateNetworkState() {
@@ -1436,6 +1513,11 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        if (countModeActive.value) {
+            handleCountScan(t)
+            return
+        }
+
         if (pendingAddTagId.value != null) {
             Toast.makeText(this, "Finish the current entry first", Toast.LENGTH_SHORT).show()
             return
@@ -1446,17 +1528,8 @@ class MainActivity : ComponentActivity() {
         if (existingIdx >= 0) {
             val existing = scannedTags.removeAt(existingIdx)
             scannedTags.add(0, existing)
-            vibrateOnScan()
-            // Only open the AnimalInfo dialog if the user has selected a function
-            // that needs input (Add Tag / Weight / DOB). For vaccinate-only mode
-            // we skip the dialog — the rescan is just acknowledged.
-            val needsDialog = addTagModeActive.value || weightInActive.value || dobActive.value
-            if (needsDialog && pendingAddTagId.value == null) {
-                pendingAddTagId.value = existing.id
-                Toast.makeText(this, "Re-scanned — tap to update", Toast.LENGTH_SHORT).show()
-            } else if (!needsDialog) {
-                Toast.makeText(this, "Already scanned", Toast.LENGTH_SHORT).show()
-            }
+            duplicateScanFeedback()
+            Toast.makeText(this, "Re-scanned — moved to top", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1520,15 +1593,22 @@ class MainActivity : ComponentActivity() {
         //  - If Add Tag, Weight, or DOB are active → open the dialog so the user can fill them in.
         //  - Otherwise (e.g. vaccinate-only) → sync immediately, no dialog.
         val needsDialog = addTagModeActive.value || weightInActive.value || dobActive.value
-        if (needsDialog && pendingAddTagId.value == null) {
-            pendingAddTagId.value = placeholderTag.id
-        }
-
-        // Enrich from history on a background thread so the DB read never blocks the UI.
+        // Enrich from the API-loaded farm animals first, then fall back to local
+        // scan history. Keep this on a background thread so the DB read never
+        // blocks the UI.
         if (::scanDb.isInitialized) {
             lifecycleScope.launch {
                 val enriched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
+                    vet.buffalo.scanner.data.TagHistoryManager.findInFarmAnimals(
+                        scanDb = scanDb,
+                        scanId = id,
+                        tagId = t,
+                        latitude = lat,
+                        longitude = lng,
+                        markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                        markName = if (groupsOn) currentMarkName.value else null,
+                        vaccineName = tagVaccineName
+                    ) ?: vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
                         context = this@MainActivity,
                         scanDb = scanDb,
                         scanId = id,
@@ -1541,16 +1621,33 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val idx = scannedTags.indexOfFirst { it.id == id }
-                if (idx >= 0) scannedTags[idx] = enriched
+                val finalTag = if (idx >= 0) {
+                    val current = scannedTags[idx]
+                    enriched.copy(
+                        latitude = current.latitude ?: enriched.latitude,
+                        longitude = current.longitude ?: enriched.longitude
+                    ).also { scannedTags[idx] = it }
+                } else {
+                    enriched
+                }
 
-                // Sync immediately for vaccinate-only / extra scans (when no dialog).
-                if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
-                    scanSyncManager.syncTagImmediately(enriched)
+                when {
+                    // Open the dialog only after enrichment so farm/API data is
+                    // already visible when AnimalInfo is shown.
+                    needsDialog && pendingAddTagId.value == null -> {
+                        pendingAddTagId.value = finalTag.id
+                    }
+                    // Sync immediately for vaccinate-only / extra scans.
+                    !needsDialog || pendingAddTagId.value != finalTag.id -> {
+                        scanSyncManager.syncTagImmediately(finalTag)
+                    }
                 }
             }
         } else {
             // No DB available — sync the placeholder if no dialog is needed.
-            if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
+            if (needsDialog && pendingAddTagId.value == null) {
+                pendingAddTagId.value = placeholderTag.id
+            } else if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
                 scanSyncManager.syncTagImmediately(placeholderTag)
             }
         }
@@ -1632,6 +1729,42 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.e(TAG_LOCATION, "addTag: unexpected error", e)
         }
+    }
+
+    private fun handleCountScan(tagId: String) {
+        val normalizedTag = normalizeForCount(tagId) ?: return
+        val animal = countFarmAnimals.firstOrNull { animal ->
+            normalizeForCount(animal.rfidTag) == normalizedTag
+        }
+
+        if (animal == null) {
+            Toast.makeText(this, "Tag not found on selected farm", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (normalizedTag in countedAnimalTagIds.value) {
+            Toast.makeText(this, "Already counted", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        countedAnimalTagIds.value = countedAnimalTagIds.value + normalizedTag
+        val countedTag = ScannedTag(
+            id = UUID.randomUUID().toString(),
+            tagId = tagId,
+            visualTagNumber = animal.visualTag,
+            syncStatus = SyncStatus.SYNCED,
+            sex = animal.sex,
+            dob = animal.dateOfBirth
+        )
+        countScannedTags.add(0, countedTag)
+        vibrateOnScan()
+
+        val remaining = (countFarmAnimals.size - countedAnimalTagIds.value.size).coerceAtLeast(0)
+        Toast.makeText(this, "Counted ${countedAnimalTagIds.value.size} / ${countFarmAnimals.size} — $remaining left", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun normalizeForCount(tag: String?): String? {
+        return tag?.filter { it.isDigit() }?.takeIf { it.isNotBlank() }
     }
 }
 

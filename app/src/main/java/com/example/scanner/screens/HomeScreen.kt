@@ -107,7 +107,7 @@ internal fun HomeMenuScreen(
                     selected = AppSection.VACCINATION in selected,
                     onToggle = {
                         if (!vaccDisabled) selected = if (AppSection.VACCINATION in selected)
-                            selected - AppSection.VACCINATION else selected + AppSection.VACCINATION
+                            selected - AppSection.VACCINATION else (selected - AppSection.COUNT) + AppSection.VACCINATION
                     },
                     enabled = !vaccDisabled,
                     modifier = Modifier.weight(1f)
@@ -119,7 +119,7 @@ internal fun HomeMenuScreen(
                     selected = AppSection.WEIGHT_IN in selected,
                     onToggle = {
                         if (!weightDisabled) selected = if (AppSection.WEIGHT_IN in selected)
-                            selected - AppSection.WEIGHT_IN else selected + AppSection.WEIGHT_IN
+                            selected - AppSection.WEIGHT_IN else (selected - AppSection.COUNT) + AppSection.WEIGHT_IN
                     },
                     enabled = !weightDisabled,
                     modifier = Modifier.weight(1f)
@@ -137,7 +137,7 @@ internal fun HomeMenuScreen(
                     selected = AppSection.ADD_TAG in selected,
                     onToggle = {
                         if (!addTagDisabled) selected = if (AppSection.ADD_TAG in selected)
-                            selected - AppSection.ADD_TAG else selected + AppSection.ADD_TAG
+                            selected - AppSection.ADD_TAG else (selected - AppSection.COUNT) + AppSection.ADD_TAG
                     },
                     enabled = !addTagDisabled,
                     modifier = Modifier.weight(1f)
@@ -149,7 +149,7 @@ internal fun HomeMenuScreen(
                     selected = AppSection.DOB in selected,
                     onToggle = {
                         if (!dobDisabled) selected = if (AppSection.DOB in selected)
-                            selected - AppSection.DOB else selected + AppSection.DOB
+                            selected - AppSection.DOB else (selected - AppSection.COUNT) + AppSection.DOB
                     },
                     enabled = !dobDisabled,
                     modifier = Modifier.weight(1f)
@@ -167,16 +167,23 @@ internal fun HomeMenuScreen(
                     selected = AppSection.GROUPS in selected,
                     onToggle = {
                         if (!groupsDisabled) selected = if (AppSection.GROUPS in selected)
-                            selected - AppSection.GROUPS else selected + AppSection.GROUPS
+                            selected - AppSection.GROUPS else (selected - AppSection.COUNT) + AppSection.GROUPS
                     },
                     enabled = !groupsDisabled,
                     modifier = Modifier.weight(1f)
                 )
-                if (!isAddingToSession) {
-                    Spacer(modifier = Modifier.weight(1f))
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
+                val countDisabled = isAddingToSession
+                HomeFunctionCard(
+                    title = "Count",
+                    icon = Icons.Default.List,
+                    selected = AppSection.COUNT in selected,
+                    onToggle = {
+                        if (!countDisabled) selected = if (AppSection.COUNT in selected)
+                            selected - AppSection.COUNT else setOf(AppSection.COUNT)
+                    },
+                    enabled = !countDisabled,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 

@@ -15,19 +15,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import vet.buffalo.scanner.api.UserProfile
 import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.data.ScanDatabaseHelper
 import vet.buffalo.scanner.ui.theme.LoginAccent
 import vet.buffalo.scanner.ui.theme.LoginBackground
-import vet.buffalo.scanner.ui.theme.LoginInputBg
 import vet.buffalo.scanner.ui.theme.LoginTextPrimary
 import vet.buffalo.scanner.ui.theme.LoginTextSecondary
 
@@ -144,23 +141,6 @@ fun ProfileScreen(
                                 )
                             }
                             
-                            Spacer(modifier = Modifier.height(32.dp))
-                            
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = LoginInputBg
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                                ) {
-                                    ProfileInfoItem("Name", p.displayName())
-                                    p.email?.takeIf { it.isNotBlank() }?.let { email ->
-                                        ProfileInfoItem("Email", email)
-                                    }
-                                }
-                            }
                         }
                         is SessionManager.ProfileResult.NotFound -> {
                             Text(
@@ -226,24 +206,3 @@ fun ProfileScreen(
     }
 }
 
-@Composable
-private fun ProfileInfoItem(label: String, value: String) {
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            label,
-            fontSize = 12.sp,
-            color = LoginTextSecondary,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.5.sp
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            value,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = LoginTextPrimary
-        )
-    }
-}

@@ -82,12 +82,13 @@ fun AddTagDialog(
     val isRescan    = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
 
     // Auto-focus on first open: pick the keyboard for whichever function is active.
-    //  - Add Tag selected → focus the TAG field
-    //  - Otherwise if Weight is selected → focus the WEIGHT field
+    //  - Add Tag selected → focus the TAG field for new scans.
+    //  - Weight-only selected → focus WEIGHT, even when prefilled from local history.
+    //    The old value stays visible; the user can backspace/delete it before typing.
     //  - Otherwise leave nothing focused (user can still tap any field).
-    if (!isRescan) LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         activeField = when {
-            activeAddTag -> "tag"
+            activeAddTag && !isRescan -> "tag"
             activeWeight -> "weight"
             else         -> null
         }
@@ -395,7 +396,7 @@ fun AddTagDialog(
                 },
                 onDone = {
                     when (activeField) {
-                        "tag"    -> activeField = "weight"
+                        "tag"    -> activeField = if (activeWeight) "weight" else null
                         "weight" -> activeField = null
                     }
                 }
