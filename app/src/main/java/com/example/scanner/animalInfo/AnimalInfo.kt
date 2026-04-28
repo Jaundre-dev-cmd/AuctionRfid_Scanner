@@ -61,6 +61,7 @@ fun AddTagDialog(
     prefillSex: String? = null,
     prefillDob: String? = null,
     prefillPregnant: Boolean? = null,
+    activeAddTag: Boolean = true,
     activeWeight: Boolean = true,
     activeDob: Boolean = false,
     onSave: (visualTagNumber: String?, weight: Double?, sex: String?, dob: String?, isPregnant: Boolean?) -> Unit,
@@ -80,7 +81,17 @@ fun AddTagDialog(
     val scrollState = rememberScrollState()
     val isRescan    = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
 
-    if (!isRescan) LaunchedEffect(Unit) { activeField = "tag" }
+    // Auto-focus on first open: pick the keyboard for whichever function is active.
+    //  - Add Tag selected → focus the TAG field
+    //  - Otherwise if Weight is selected → focus the WEIGHT field
+    //  - Otherwise leave nothing focused (user can still tap any field).
+    if (!isRescan) LaunchedEffect(Unit) {
+        activeField = when {
+            activeAddTag -> "tag"
+            activeWeight -> "weight"
+            else         -> null
+        }
+    }
     LaunchedEffect(selectedSex) {
         if (selectedSex == "F") { kotlinx.coroutines.delay(300); scrollState.animateScrollTo(scrollState.maxValue) }
     }

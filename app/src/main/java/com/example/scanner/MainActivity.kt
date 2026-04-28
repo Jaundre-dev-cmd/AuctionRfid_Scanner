@@ -301,7 +301,14 @@ class MainActivity : ComponentActivity() {
             onError = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
             onStatus = { serialStatusState.value = it }
         )
-        rfidSerial.open()
+        // Open the serial port on a background thread — `open()` writes to system
+        // files and contains a Thread.sleep(300) for hardware settle time. Doing it
+        // on the main thread blocked the app from drawing for ~300 ms on every
+        // launch. The hardware doesn't need to be ready until the user actually
+        // triggers a scan, which always happens long after this finishes.
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            rfidSerial.open()
+        }
 
         // Register for vendor scanner broadcasts immediately so scanning works from this app.
         scanBroadcastReceiver = ScannerHelper.createScanReceiver { tag -> addTag(tag) }
@@ -888,10 +895,8 @@ class MainActivity : ComponentActivity() {
                                     scansInSelected = savedScansForDisplay,
                                     onSessionClick = { id ->
                                         selectedSessionId.value = id
-                                        scanDb.getScansForSession(id).let { list ->
-                                            savedScansForDisplay.clear()
-                                            savedScansForDisplay.addAll(list)
-                                        }
+                                        // Use the helper that already runs the DB read on IO.
+                                        loadScansForSession(id)
                                     },
                                     onBackFromSession = {
                                         selectedSessionId.value = null
@@ -1002,6 +1007,7 @@ class MainActivity : ComponentActivity() {
                             prefillSex          = pendingAddTag.sex,
                             prefillDob          = pendingAddTag.dob,
                             prefillPregnant     = pendingAddTag.isPregnant,
+                            activeAddTag = AppSection.ADD_TAG in activeFunctions,
                             activeWeight = AppSection.WEIGHT_IN in activeFunctions,
                             activeDob    = AppSection.DOB in activeFunctions,
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
@@ -1174,24 +1180,37 @@ class MainActivity : ComponentActivity() {
         continuousScanState.value = false
     }
 
-    /** Loads all sessions, the combined flat scan list, and the animals list for My Scans. */
+    /** Loads all sessions, the combined flat scan list, and the animals list for My Scans.
+     *  Heavy SQLite reads run on Dispatchers.IO; the UI list updates happen back on the
+     *  main thread once the data is loaded, so the UI thread is never blocked. */
     fun refreshSavedSessions() {
-        if (::scanDb.isInitialized) {
-            val email = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this)
-            savedSessionsForDisplay.clear()
-            savedSessionsForDisplay.addAll(scanDb.getAllSessionsNewestFirst(email))
-            allScansFlat.clear()
-            allScansFlat.addAll(scanDb.getAllScansFlat(email))
-            animalsForDisplay.clear()
-            animalsForDisplay.addAll(scanDb.getAllAnimals())
+        if (!::scanDb.isInitialized) return
+        val email = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this)
+        lifecycleScope.launch {
+            val sessions = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                scanDb.getAllSessionsNewestFirst(email)
+            }
+            val flat = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                scanDb.getAllScansFlat(email)
+            }
+            val animals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                scanDb.getAllAnimals()
+            }
+            savedSessionsForDisplay.apply { clear(); addAll(sessions) }
+            allScansFlat.apply { clear(); addAll(flat) }
+            animalsForDisplay.apply { clear(); addAll(animals) }
         }
     }
 
-    /** Loads scans for the given session into [savedScansForDisplay]. */
+    /** Loads scans for the given session into [savedScansForDisplay].
+     *  Runs the SQLite read on Dispatchers.IO so the UI thread stays free. */
     fun loadScansForSession(sessionId: String) {
-        if (::scanDb.isInitialized) {
-            savedScansForDisplay.clear()
-            savedScansForDisplay.addAll(scanDb.getScansForSession(sessionId))
+        if (!::scanDb.isInitialized) return
+        lifecycleScope.launch {
+            val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                scanDb.getScansForSession(sessionId)
+            }
+            savedScansForDisplay.apply { clear(); addAll(list) }
         }
     }
 
@@ -1428,10 +1447,16 @@ class MainActivity : ComponentActivity() {
             val existing = scannedTags.removeAt(existingIdx)
             scannedTags.add(0, existing)
             vibrateOnScan()
-            if (pendingAddTagId.value == null) {
+            // Only open the AnimalInfo dialog if the user has selected a function
+            // that needs input (Add Tag / Weight / DOB). For vaccinate-only mode
+            // we skip the dialog — the rescan is just acknowledged.
+            val needsDialog = addTagModeActive.value || weightInActive.value || dobActive.value
+            if (needsDialog && pendingAddTagId.value == null) {
                 pendingAddTagId.value = existing.id
+                Toast.makeText(this, "Re-scanned — tap to update", Toast.LENGTH_SHORT).show()
+            } else if (!needsDialog) {
+                Toast.makeText(this, "Already scanned", Toast.LENGTH_SHORT).show()
             }
-            Toast.makeText(this, "Re-scanned — tap to update", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1474,48 +1499,61 @@ class MainActivity : ComponentActivity() {
             Log.w(TAG_LOCATION, "addTag: skipping location — permission denied")
         }
 
-        // ── 2. Look up previous data for this tag (cross-session, current user only) ──
+        // ── 2. Insert a placeholder tag immediately so the UI feels instant. ──
+        // The real history lookup (which hits SQLite) runs on a background thread
+        // below and updates this row when it finishes.
         val groupsOn = groupsActive.value
         val tagVaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
-        val newTag = if (::scanDb.isInitialized) {
-            vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
-                context = this,
-                scanDb = scanDb,
-                scanId = id,
-                tagId = t,
-                latitude = lat,
-                longitude = lng,
-                markNumber = if (groupsOn) currentMarkNumber.value else 1,
-                markName = if (groupsOn) currentMarkName.value else null,
-                vaccineName = tagVaccineName
-            )
-        } else {
-            ScannedTag(
-                id = id,
-                tagId = t,
-                latitude = lat,
-                longitude = lng,
-                markNumber = if (groupsOn) currentMarkNumber.value else 1,
-                markName = if (groupsOn) currentMarkName.value else null,
-                vaccineName = tagVaccineName
-            )
-        }
-
-        scannedTags.add(0, newTag)
-
-        // Always open the tag entry dialog when on the scan screen so the user can
-        // review/fill in tag details. If AddTag or WeightIn mode is active the dialog
-        // will have the corresponding fields; otherwise it still lets the user confirm.
-        when {
-            pendingAddTagId.value == null -> {
-                pendingAddTagId.value = newTag.id
-            }
-            else -> {
-                scanSyncManager.syncTagImmediately(newTag)
-            }
-        }
-
+        val placeholderTag = ScannedTag(
+            id = id,
+            tagId = t,
+            latitude = lat,
+            longitude = lng,
+            markNumber = if (groupsOn) currentMarkNumber.value else 1,
+            markName = if (groupsOn) currentMarkName.value else null,
+            vaccineName = tagVaccineName
+        )
+        scannedTags.add(0, placeholderTag)
         vibrateOnScan()
+
+        // Decide whether to show the AnimalInfo entry dialog:
+        //  - If Add Tag, Weight, or DOB are active → open the dialog so the user can fill them in.
+        //  - Otherwise (e.g. vaccinate-only) → sync immediately, no dialog.
+        val needsDialog = addTagModeActive.value || weightInActive.value || dobActive.value
+        if (needsDialog && pendingAddTagId.value == null) {
+            pendingAddTagId.value = placeholderTag.id
+        }
+
+        // Enrich from history on a background thread so the DB read never blocks the UI.
+        if (::scanDb.isInitialized) {
+            lifecycleScope.launch {
+                val enriched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
+                        context = this@MainActivity,
+                        scanDb = scanDb,
+                        scanId = id,
+                        tagId = t,
+                        latitude = lat,
+                        longitude = lng,
+                        markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                        markName = if (groupsOn) currentMarkName.value else null,
+                        vaccineName = tagVaccineName
+                    )
+                }
+                val idx = scannedTags.indexOfFirst { it.id == id }
+                if (idx >= 0) scannedTags[idx] = enriched
+
+                // Sync immediately for vaccinate-only / extra scans (when no dialog).
+                if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
+                    scanSyncManager.syncTagImmediately(enriched)
+                }
+            }
+        } else {
+            // No DB available — sync the placeholder if no dialog is needed.
+            if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
+                scanSyncManager.syncTagImmediately(placeholderTag)
+            }
+        }
 
         if (!hasPermission) return
         val locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -1539,10 +1577,15 @@ class MainActivity : ComponentActivity() {
                     if (idx >= 0) {
                         val refreshed = scannedTags[idx].copy(latitude = location.latitude, longitude = location.longitude)
                         scannedTags[idx] = refreshed
-                        // Update local DB with better GPS — no extra API call
+                        // Persist the better GPS to local DB on a background thread.
+                        // We DO NOT call refreshSavedSessions() here — the user isn't
+                        // looking at My Scans during a scan, and it was the biggest
+                        // source of UI jank. The list will refresh next time the user
+                        // navigates to My Scans.
                         if (::scanDb.isInitialized && activeSessionId.value != null) {
-                            scanDb.updateScan(refreshed)
-                            refreshSavedSessions()
+                            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                scanDb.updateScan(refreshed)
+                            }
                         }
                         Log.d(TAG_LOCATION, "addTag: updated scanId=$id with fresh location")
                     } else {

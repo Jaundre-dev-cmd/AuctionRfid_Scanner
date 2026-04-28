@@ -130,6 +130,15 @@ fun ScanScreen(
         }
     }
 
+    // Single shared pulsing alpha used by every PENDING row in the list.
+    // Hoisted here so we don't create one infinite animation per row (perf).
+    val pendingAlpha by rememberInfiniteTransition(label = "pending").animateFloat(
+        initialValue  = 0.35f,
+        targetValue   = 1f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label         = "pendingAlpha"
+    )
+
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFE9E9E9))) {
 
         // Active session modes bar — inline expandable panel, no popup so system bars stay hidden
@@ -305,6 +314,7 @@ fun ScanScreen(
                 NumberedTagRow(
                     index = index + 1,
                     tag = tag,
+                    pendingAlpha = pendingAlpha,
                     onDelete = { onDeleteTag(tag.id) },
                     onEdit = { onEditTag(tag) }
                 )
@@ -499,20 +509,14 @@ private fun formatLocation(lat: Double?, lng: Double?): String? {
 private fun NumberedTagRow(
     index: Int,
     tag: ScannedTag,
+    pendingAlpha: Float,
     onDelete: () -> Unit = {},
     onEdit: () -> Unit = {}
 ) {
     val locationText = formatLocation(tag.latitude, tag.longitude)
 
-    // Pulsing alpha for the pending state indicator
-    val pendingAlpha by rememberInfiniteTransition(label = "pending").animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "pendingAlpha"
-    )
-
-    // Status bar colour — drives the left accent bar on the card
+    // Status bar colour — drives the left accent bar on the card.
+    // pendingAlpha is hoisted to ScanScreen so all rows share one animation.
     val statusBarColor = when (tag.syncStatus) {
         SyncStatus.SYNCED  -> Color(0xFF2E7D32)
         SyncStatus.FAILED,
