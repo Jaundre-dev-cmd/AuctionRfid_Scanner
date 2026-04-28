@@ -1,7 +1,11 @@
 package vet.buffalo.scanner.screens
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,11 +37,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import vet.buffalo.scanner.BuildConfig
 import vet.buffalo.scanner.DeviceFingerprint
 import vet.buffalo.scanner.api.RegisterDeviceRequest
 import vet.buffalo.scanner.api.authApi
+import vet.buffalo.scanner.connection.ScannerSignalState
 import vet.buffalo.scanner.ui.theme.*
 import vet.buffalo.scanner.update.UpdateResult
 
@@ -44,7 +51,10 @@ import vet.buffalo.scanner.update.UpdateResult
 fun SettingsScreen(
     currentTone: Int,
     onToneSelected: (Int) -> Unit,
-    updateInfo: UpdateResult.UpdateAvailable? = null
+    updateInfo: UpdateResult.UpdateAvailable? = null,
+    scannerSignalState: ScannerSignalState = ScannerSignalState(),
+    onStartScannerSignal: () -> Unit = {},
+    onStopScannerSignal: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -62,6 +72,17 @@ fun SettingsScreen(
     var expanded         by remember { mutableStateOf(false) }
     var showRegisterPage by remember { mutableStateOf(false) }
     var showFullIdDialog by remember { mutableStateOf(false) }
+    val scannerSignalPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val nearbyOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            grants[Manifest.permission.NEARBY_WIFI_DEVICES] == true
+        } else true
+        val locationOk = grants[Manifest.permission.ACCESS_FINE_LOCATION] != false
+        if (nearbyOk && locationOk) {
+            onStartScannerSignal()
+        }
+    }
 
     // ── Device registration page overlay ─────────────────────────────────────
     if (showRegisterPage) {
@@ -207,6 +228,82 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ── Scanner connection card (scanner-side only) ────────────────────────
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(12.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        Icons.Default.WifiTethering,
+                        contentDescription = null,
+                        tint = Primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Scanner Connection",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            scannerSignalState.status,
+                            fontSize = 13.sp,
+                            color = if (scannerSignalState.isAdvertising) Color(0xFF2E7D32) else TextSecondary
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (scannerSignalState.isAdvertising) {
+                            onStopScannerSignal()
+                        } else {
+                            val permissions = buildList {
+                                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                                }
+                            }
+                            val missing = permissions.filter {
+                                ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                            }
+                            if (missing.isEmpty()) {
+                                onStartScannerSignal()
+                            } else {
+                                scannerSignalPermissionLauncher.launch(missing.toTypedArray())
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (scannerSignalState.isAdvertising) Color(0xFFC62828) else Primary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text(
+                        if (scannerSignalState.isAdvertising) "Stop Scanner Signal" else "Send Scanner Signal",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

@@ -22,6 +22,7 @@ enum class AppSection(val title: String) {
     ADD_TAG("Add Tag"),
     DOB("DOB"),
     GROUPS("Groups"),
+    REMOTE_SCANNER(""),
     SETTINGS("Settings");
 
     val showBackButton: Boolean get() = this != HOME

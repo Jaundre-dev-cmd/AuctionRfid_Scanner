@@ -75,6 +75,7 @@ import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
 import vet.buffalo.scanner.screens.QrAuthScreen
 import vet.buffalo.scanner.screens.SettingsScreen
+import vet.buffalo.scanner.screens.RemoteScannerScreen
 import vet.buffalo.scanner.screens.WeightInScreen
 import vet.buffalo.scanner.screens.FarmSelectionScreen
 import vet.buffalo.scanner.screens.FarmSelection
@@ -85,6 +86,10 @@ import vet.buffalo.scanner.screens.SyncStep
 import vet.buffalo.scanner.screens.SyncStepStatus
 import vet.buffalo.scanner.api.toUserProfile
 import vet.buffalo.scanner.DataManager.DataSyncManager
+import vet.buffalo.scanner.connection.RemoteScannerLink
+import vet.buffalo.scanner.connection.RemoteScannerLinkState
+import vet.buffalo.scanner.connection.ScannerSignalAdvertiser
+import vet.buffalo.scanner.connection.ScannerSignalState
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
 import vet.buffalo.scanner.update.OtaUpdateManager
@@ -155,8 +160,12 @@ class MainActivity : ComponentActivity() {
         KeyEvent.KEYCODE_VOLUME_DOWN
     )
     private val continuousScanIntervalMs = 900L
+    private val remoteScannerHoldMs = 5000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
+    private var scanButtonDownKeyCode: Int? = null
+    private var scanButtonLongPressFired = false
+    private var scanButtonLongPressRunnable: Runnable? = null
     private var lastUpdateCheckWasOffline = false
     /** Guards against retrySyncPendingTags firing during the initial startup burst.
      *  Also mirrored on scanSyncManager.startupCompleted so the retry loop respects it. */
@@ -178,6 +187,11 @@ class MainActivity : ComponentActivity() {
     private val countFarmAnimals = mutableStateListOf<AnimalRecord>()
     private val countedAnimalTagIds = mutableStateOf(setOf<String>())
     private val countScannedTags = mutableStateListOf<ScannedTag>()
+    private lateinit var scannerAdvertiser: ScannerSignalAdvertiser
+    private lateinit var remoteScannerLink: RemoteScannerLink
+    private val scannerSignalState = mutableStateOf(ScannerSignalState())
+    private val remoteScannerLinkState = mutableStateOf(RemoteScannerLinkState())
+    private val remoteScannedTags = mutableStateListOf<String>()
 
     /** True only when the Vaccinate function is active in the current scanning session. */
     private val vaccinateActive = mutableStateOf(false)
@@ -300,6 +314,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         scanDb = ScanDatabaseHelper(this)
+        scannerAdvertiser = ScannerSignalAdvertiser(this)
+        remoteScannerLink = RemoteScannerLink(this)
 
         SessionManager(this)
 
@@ -568,11 +584,12 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Column instead of Scaffold so bottom nav is last and sits at true bottom.
                     Column(modifier = Modifier.fillMaxSize()) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Surface(
-                                color = Color.White,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                        if (selectedSection != AppSection.REMOTE_SCANNER) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    color = Color.White,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -614,7 +631,9 @@ class MainActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             // WiFi/scanner status icon — shown next to GPS/SIG
-                                            if (selectedSection == AppSection.VACCINATION) {
+                                            if (selectedSection == AppSection.VACCINATION ||
+                                                selectedSection == AppSection.REMOTE_SCANNER
+                                            ) {
                                                 val scannerActive = isScannerArmedAndReady(
                                                     status = serialStatusState.value,
                                                     isArmed = continuousScanState.value
@@ -663,50 +682,51 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                }
+                                HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
                             }
-                            HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
+
+                            // ── OTA Update Banner ──────────────────────────────────────────────────
+                            val pendingUpdate = updateInfo.value
+                            if (pendingUpdate != null) {
+                                val downloading = updateDownloading.value
+                                val progress = updateDownloadProgress.value
+                                Surface(
+                                    color = Color(0xFF1565C0),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Update available — v${pendingUpdate.versionName}",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp
+                                            )
+                                            Text(
+                                                text = when {
+                                                    !downloading -> "Preparing download…"
+                                                    progress < 0 -> "Downloading…"
+                                                    else -> "Downloading… $progress%"
+                                                },
+                                                color = Color(0xFFBBDEFB),
+                                                fontSize = 12.sp
+                                            )
+                                        }           // Column
+                                    }               // Row
+                                }                   // Surface
+                            }                       // if (pendingUpdate != null)
+                            // ── End OTA Update Banner ──────────────────────────────────────────────
                         }
 
-                        // ── OTA Update Banner ──────────────────────────────────────────────────
-                        val pendingUpdate = updateInfo.value
-                        if (pendingUpdate != null) {
-                            val downloading = updateDownloading.value
-                            val progress = updateDownloadProgress.value
-                            Surface(
-                                color = Color(0xFF1565C0),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Update available — v${pendingUpdate.versionName}",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp
-                                        )
-                                        Text(
-                                            text = when {
-                                                !downloading -> "Preparing download…"
-                                                progress < 0 -> "Downloading…"
-                                                else -> "Downloading… $progress%"
-                                            },
-                                            color = Color(0xFFBBDEFB),
-                                            fontSize = 12.sp
-                                        )
-                                    }           // Column
-                                }               // Row
-                            }                   // Surface
-                        }                       // if (pendingUpdate != null)
-                        // ── End OTA Update Banner ──────────────────────────────────────────────
-
                         // Scanner must ONLY be active when:
-                        //   1. The user is on the scan screen (VACCINATION), AND
+                        //   1. The user is on a scanning screen, AND
                         //   2. No tag-entry dialog is open (pendingAddTagId == null), AND
                         //   3. No edit dialog is open (editingTag == null), AND
                         //   4. No manual-add dialog is open
@@ -714,7 +734,9 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(selectedSection, dialogOpen) {
                             val activity = context as? MainActivity
                             activity?.currentSectionForLocation = selectedSection
-                            if (selectedSection == AppSection.VACCINATION && !dialogOpen) {
+                            val scannerPageOpen = selectedSection == AppSection.VACCINATION ||
+                                selectedSection == AppSection.REMOTE_SCANNER
+                            if (scannerPageOpen && !dialogOpen) {
                                 activity?.startContinuousScan()
                             } else {
                                 // Stop scanning on every other screen AND whenever any dialog is open
@@ -943,6 +965,23 @@ class MainActivity : ComponentActivity() {
                                 AppSection.DOB -> { /* routes through VACCINATION */ }
                                 AppSection.GROUPS -> { /* routes through VACCINATION */ }
                                 AppSection.COUNT -> { /* routes through VACCINATION */ }
+                                AppSection.REMOTE_SCANNER -> RemoteScannerScreen(
+                                    linkState = remoteScannerLinkState.value,
+                                    scannedTags = remoteScannedTags,
+                                    scannerReady = isScannerArmedAndReady(
+                                        status = serialStatusState.value,
+                                        isArmed = continuousScanState.value
+                                    ),
+                                    onTriggerScan = { rfidSerial.triggerScan() },
+                                    onStop = {
+                                        scannerAdvertiser.stop {
+                                            scannerSignalState.value = ScannerSignalState(false, "Not broadcasting")
+                                        }
+                                        remoteScannerLink.stop()
+                                        remoteScannerLinkState.value = RemoteScannerLinkState()
+                                        selectedSection = AppSection.SETTINGS
+                                    }
+                                )
                                 AppSection.MY_SCANS -> MyScansScreen(
                                     allScans = allScansFlat,
                                     animals = animalsForDisplay,
@@ -1001,7 +1040,18 @@ class MainActivity : ComponentActivity() {
                                 AppSection.SETTINGS -> SettingsScreen(
                                     currentTone = -1,
                                     onToneSelected = {},
-                                    updateInfo = updateInfo.value
+                                    updateInfo = updateInfo.value,
+                                    scannerSignalState = scannerSignalState.value,
+                                    onStartScannerSignal = {
+                                        startRemoteScannerBroadcast()
+                                    },
+                                    onStopScannerSignal = {
+                                        scannerAdvertiser.stop {
+                                            scannerSignalState.value = ScannerSignalState(false, "Not broadcasting")
+                                        }
+                                        remoteScannerLink.stop()
+                                        remoteScannerLinkState.value = RemoteScannerLinkState()
+                                    }
                                 )
                             }
                         }
@@ -1186,9 +1236,30 @@ class MainActivity : ComponentActivity() {
         // Intercept scan button BEFORE Compose sees it — Compose consumes DPAD_DOWN for
         // list scrolling inside onKeyDown, so we must grab it here at dispatch time.
         if (event.keyCode in scannerTriggerKeyCodes) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — toggling scan")
-                toggleContinuousScan()
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0 && scanButtonDownKeyCode == null) {
+                        Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — scan button down")
+                        scanButtonDownKeyCode = event.keyCode
+                        scanButtonLongPressFired = false
+                        scanButtonLongPressRunnable = Runnable {
+                            scanButtonLongPressFired = true
+                            Log.d("EarTagScanner", "Scan button held for ${remoteScannerHoldMs}ms — starting remote scanner")
+                            startRemoteScannerBroadcast()
+                        }.also { mainHandler.postDelayed(it, remoteScannerHoldMs) }
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    scanButtonLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    scanButtonLongPressRunnable = null
+                    val shouldShortPress = scanButtonDownKeyCode == event.keyCode && !scanButtonLongPressFired
+                    scanButtonDownKeyCode = null
+                    if (shouldShortPress) {
+                        Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — short press scan toggle")
+                        toggleContinuousScan()
+                    }
+                    scanButtonLongPressFired = false
+                }
             }
             return true
         }
@@ -1214,6 +1285,37 @@ class MainActivity : ComponentActivity() {
             stopContinuousScan()
         } else {
             startContinuousScan()
+        }
+    }
+
+    private fun startRemoteScannerBroadcast() {
+        if (!::scannerAdvertiser.isInitialized || !::remoteScannerLink.isInitialized) return
+
+        val requiredPermissions = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
+        }
+        val missingPermissions = requiredPermissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missingPermissions.isNotEmpty()) {
+            requestPermissions(missingPermissions.toTypedArray(), 5010)
+            Toast.makeText(this, "Permission needed. Hold scan button again after allowing.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        remoteScannedTags.clear()
+        currentSection.value = AppSection.REMOTE_SCANNER
+        scannerAdvertiser.start { state ->
+            scannerSignalState.value = state
+            if (state.isAdvertising) {
+                remoteScannerLink.start { linkState ->
+                    remoteScannerLinkState.value = linkState
+                }
+                startContinuousScan()
+            }
         }
     }
 
@@ -1356,7 +1458,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateNetworkState()
-        if (currentSectionForLocation == AppSection.VACCINATION && pendingAddTagId.value == null) {
+        if ((currentSectionForLocation == AppSection.VACCINATION ||
+                currentSectionForLocation == AppSection.REMOTE_SCANNER) &&
+            pendingAddTagId.value == null
+        ) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 locationHelper.startLocationUpdates()
             }
@@ -1377,6 +1482,8 @@ class MainActivity : ComponentActivity() {
         scanBroadcastReceiver = null
         usbBroadcastReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
         usbBroadcastReceiver = null
+        if (::scannerAdvertiser.isInitialized) scannerAdvertiser.stop()
+        if (::remoteScannerLink.isInitialized) remoteScannerLink.release()
         stopContinuousScan()
         locationHelper.stopLocationUpdates()
         rfidSerial.close()
@@ -1504,14 +1611,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addTag(tagId: String) {
-        if (currentSection.value != AppSection.VACCINATION) return
-
         var t: String = ScanSyncManager.normalizeTagNumber(tagId)
         if (t.isBlank()) return
         if (t.length < 6) {
             Log.w("Scanner", "addTag: dropped noise tag '$t' (len=${t.length})")
             return
         }
+
+        if (currentSection.value == AppSection.REMOTE_SCANNER) {
+            sendRemoteTag(t)
+            return
+        }
+
+        if (currentSection.value != AppSection.VACCINATION) return
 
         if (countModeActive.value) {
             handleCountScan(t)
@@ -1728,6 +1840,19 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG_LOCATION, "addTag: SecurityException", e)
         } catch (e: Exception) {
             Log.e(TAG_LOCATION, "addTag: unexpected error", e)
+        }
+    }
+
+    private fun sendRemoteTag(tagId: String) {
+        if (!::remoteScannerLink.isInitialized) return
+        remoteScannerLink.sendTag(tagId) { success, message ->
+            if (success) {
+                remoteScannedTags.remove(tagId)
+                remoteScannedTags.add(0, tagId)
+                vibrateOnScan()
+            } else {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
