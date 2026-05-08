@@ -287,6 +287,10 @@ interface AuthApi {
 
     @GET("qr-auth/approve/{token}")
     suspend fun qrAuthApprove(@Path("token") token: String): Response<JsonObject>
+
+    /** POST https://api.buffalo.vet/api/icc-device */
+    @POST("icc-device")
+    suspend fun createIccDevice(@Body body: IccDeviceRequest): Response<JsonObject>
 }
 
 data class RegisterDeviceRequest(
@@ -297,6 +301,12 @@ data class RegisterDeviceRequest(
 data class AssignVersionRequest(
     @SerializedName("fingerprint") val fingerprint: String,
     @SerializedName("version_id")  val versionId: Long
+)
+
+data class IccDeviceRequest(
+    @SerializedName("user_id")     val userId: Long,
+    @SerializedName("icc_id")      val iccId: String,
+    @SerializedName("fingerprint") val fingerprint: String
 )
 
 // ── QR Auth ──────────────────────────────────────────────────────────────────

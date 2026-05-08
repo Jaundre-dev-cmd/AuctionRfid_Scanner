@@ -1,4 +1,4 @@
-﻿package vet.buffalo.scanner
+package vet.buffalo.scanner
 
 import android.Manifest
 import vet.buffalo.scanner.BuildConfig
@@ -75,7 +75,6 @@ import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
 import vet.buffalo.scanner.screens.QrAuthScreen
 import vet.buffalo.scanner.screens.SettingsScreen
-import vet.buffalo.scanner.screens.RemoteScannerScreen
 import vet.buffalo.scanner.screens.WeightInScreen
 import vet.buffalo.scanner.screens.FarmSelectionScreen
 import vet.buffalo.scanner.screens.FarmSelection
@@ -86,14 +85,12 @@ import vet.buffalo.scanner.screens.SyncStep
 import vet.buffalo.scanner.screens.SyncStepStatus
 import vet.buffalo.scanner.api.toUserProfile
 import vet.buffalo.scanner.DataManager.DataSyncManager
-import vet.buffalo.scanner.connection.RemoteScannerLink
-import vet.buffalo.scanner.connection.RemoteScannerLinkState
-import vet.buffalo.scanner.connection.ScannerSignalAdvertiser
-import vet.buffalo.scanner.connection.ScannerSignalState
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.ScannerTheme
 import vet.buffalo.scanner.update.OtaUpdateManager
 import vet.buffalo.scanner.update.UpdateResult
+import vet.buffalo.scanner.connection.BleTagPeripheralController
+import vet.buffalo.scanner.screens.BleScreen
 import java.util.*
 
 private const val TAG_LOCATION = "ScannerLocation"
@@ -160,12 +157,9 @@ class MainActivity : ComponentActivity() {
         KeyEvent.KEYCODE_VOLUME_DOWN
     )
     private val continuousScanIntervalMs = 900L
-    private val remoteScannerHoldMs = 5000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var continuousRunnable: Runnable? = null
     private var scanButtonDownKeyCode: Int? = null
-    private var scanButtonLongPressFired = false
-    private var scanButtonLongPressRunnable: Runnable? = null
     private var lastUpdateCheckWasOffline = false
     /** Guards against retrySyncPendingTags firing during the initial startup burst.
      *  Also mirrored on scanSyncManager.startupCompleted so the retry loop respects it. */
@@ -187,11 +181,6 @@ class MainActivity : ComponentActivity() {
     private val countFarmAnimals = mutableStateListOf<AnimalRecord>()
     private val countedAnimalTagIds = mutableStateOf(setOf<String>())
     private val countScannedTags = mutableStateListOf<ScannedTag>()
-    private lateinit var scannerAdvertiser: ScannerSignalAdvertiser
-    private lateinit var remoteScannerLink: RemoteScannerLink
-    private val scannerSignalState = mutableStateOf(ScannerSignalState())
-    private val remoteScannerLinkState = mutableStateOf(RemoteScannerLinkState())
-    private val remoteScannedTags = mutableStateListOf<String>()
 
     /** True only when the Vaccinate function is active in the current scanning session. */
     private val vaccinateActive = mutableStateOf(false)
@@ -217,6 +206,11 @@ class MainActivity : ComponentActivity() {
     /** True while the APK is being downloaded (shows progress in banner). */
     val updateDownloading = mutableStateOf(false)
     val updateDownloadProgress = mutableStateOf(0)
+
+    /** BLE peripheral controller — broadcasts scanned tags to a connected tablet. */
+    private lateinit var blePeripheral: BleTagPeripheralController
+    /** Tags scanned while the BLE Scanner screen is open, shown in the list. */
+    private val bleScannedTags = mutableStateListOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -261,6 +255,7 @@ class MainActivity : ComponentActivity() {
 
         locationHelper = LocationHelper(this, latestLocation, manualLocation, mainHandler)
         locationHelper.loadManualLocationFromPrefs()
+        blePeripheral = BleTagPeripheralController(this)
         // Start GPS warming up on app startup (before user enters Scan screen)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             locationHelper.startLocationUpdates()
@@ -314,9 +309,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         scanDb = ScanDatabaseHelper(this)
-        scannerAdvertiser = ScannerSignalAdvertiser(this)
-        remoteScannerLink = RemoteScannerLink(this)
-
         SessionManager(this)
 
         rfidSerial = RfidSerial(
@@ -535,6 +527,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         DeviceRegistrationManager.ensureRegistered(context, mainScope)
+                        IccDeviceRegistrationManager.ensureRegistered(context, mainScope)
 
                         // All steps done — show success then navigate to home
                         syncAllDone = true
@@ -584,8 +577,7 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Column instead of Scaffold so bottom nav is last and sits at true bottom.
                     Column(modifier = Modifier.fillMaxSize()) {
-                        if (selectedSection != AppSection.REMOTE_SCANNER) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                                 Surface(
                                     color = Color.White,
                                     modifier = Modifier.fillMaxWidth()
@@ -631,9 +623,7 @@ class MainActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             // WiFi/scanner status icon — shown next to GPS/SIG
-                                            if (selectedSection == AppSection.VACCINATION ||
-                                                selectedSection == AppSection.REMOTE_SCANNER
-                                            ) {
+                                            if (selectedSection == AppSection.VACCINATION) {
                                                 val scannerActive = isScannerArmedAndReady(
                                                     status = serialStatusState.value,
                                                     isArmed = continuousScanState.value
@@ -723,7 +713,6 @@ class MainActivity : ComponentActivity() {
                                 }                   // Surface
                             }                       // if (pendingUpdate != null)
                             // ── End OTA Update Banner ──────────────────────────────────────────────
-                        }
 
                         // Scanner must ONLY be active when:
                         //   1. The user is on a scanning screen, AND
@@ -734,8 +723,7 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(selectedSection, dialogOpen) {
                             val activity = context as? MainActivity
                             activity?.currentSectionForLocation = selectedSection
-                            val scannerPageOpen = selectedSection == AppSection.VACCINATION ||
-                                selectedSection == AppSection.REMOTE_SCANNER
+                            val scannerPageOpen = selectedSection == AppSection.VACCINATION
                             if (scannerPageOpen && !dialogOpen) {
                                 activity?.startContinuousScan()
                             } else {
@@ -965,22 +953,9 @@ class MainActivity : ComponentActivity() {
                                 AppSection.DOB -> { /* routes through VACCINATION */ }
                                 AppSection.GROUPS -> { /* routes through VACCINATION */ }
                                 AppSection.COUNT -> { /* routes through VACCINATION */ }
-                                AppSection.REMOTE_SCANNER -> RemoteScannerScreen(
-                                    linkState = remoteScannerLinkState.value,
-                                    scannedTags = remoteScannedTags,
-                                    scannerReady = isScannerArmedAndReady(
-                                        status = serialStatusState.value,
-                                        isArmed = continuousScanState.value
-                                    ),
-                                    onTriggerScan = { rfidSerial.triggerScan() },
-                                    onStop = {
-                                        scannerAdvertiser.stop {
-                                            scannerSignalState.value = ScannerSignalState(false, "Not broadcasting")
-                                        }
-                                        remoteScannerLink.stop()
-                                        remoteScannerLinkState.value = RemoteScannerLinkState()
-                                        selectedSection = AppSection.SETTINGS
-                                    }
+                                AppSection.REMOTE_SCANNER -> BleScreen(
+                                    controller  = blePeripheral,
+                                    scannedTags = bleScannedTags
                                 )
                                 AppSection.MY_SCANS -> MyScansScreen(
                                     allScans = allScansFlat,
@@ -1041,17 +1016,8 @@ class MainActivity : ComponentActivity() {
                                     currentTone = -1,
                                     onToneSelected = {},
                                     updateInfo = updateInfo.value,
-                                    scannerSignalState = scannerSignalState.value,
-                                    onStartScannerSignal = {
-                                        startRemoteScannerBroadcast()
-                                    },
-                                    onStopScannerSignal = {
-                                        scannerAdvertiser.stop {
-                                            scannerSignalState.value = ScannerSignalState(false, "Not broadcasting")
-                                        }
-                                        remoteScannerLink.stop()
-                                        remoteScannerLinkState.value = RemoteScannerLinkState()
-                                    }
+                                    blePeripheral = blePeripheral,
+                                    onOpenBleScreen = { selectedSection = AppSection.REMOTE_SCANNER }
                                 )
                             }
                         }
@@ -1241,24 +1207,14 @@ class MainActivity : ComponentActivity() {
                     if (event.repeatCount == 0 && scanButtonDownKeyCode == null) {
                         Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — scan button down")
                         scanButtonDownKeyCode = event.keyCode
-                        scanButtonLongPressFired = false
-                        scanButtonLongPressRunnable = Runnable {
-                            scanButtonLongPressFired = true
-                            Log.d("EarTagScanner", "Scan button held for ${remoteScannerHoldMs}ms — starting remote scanner")
-                            startRemoteScannerBroadcast()
-                        }.also { mainHandler.postDelayed(it, remoteScannerHoldMs) }
                     }
                 }
                 KeyEvent.ACTION_UP -> {
-                    scanButtonLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
-                    scanButtonLongPressRunnable = null
-                    val shouldShortPress = scanButtonDownKeyCode == event.keyCode && !scanButtonLongPressFired
-                    scanButtonDownKeyCode = null
-                    if (shouldShortPress) {
-                        Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — short press scan toggle")
+                    if (scanButtonDownKeyCode == event.keyCode) {
+                        Log.d("EarTagScanner", "dispatchKeyEvent: keyCode=${event.keyCode} — scan toggle")
                         toggleContinuousScan()
                     }
-                    scanButtonLongPressFired = false
+                    scanButtonDownKeyCode = null
                 }
             }
             return true
@@ -1285,37 +1241,6 @@ class MainActivity : ComponentActivity() {
             stopContinuousScan()
         } else {
             startContinuousScan()
-        }
-    }
-
-    private fun startRemoteScannerBroadcast() {
-        if (!::scannerAdvertiser.isInitialized || !::remoteScannerLink.isInitialized) return
-
-        val requiredPermissions = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            }
-        }
-        val missingPermissions = requiredPermissions.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missingPermissions.isNotEmpty()) {
-            requestPermissions(missingPermissions.toTypedArray(), 5010)
-            Toast.makeText(this, "Permission needed. Hold scan button again after allowing.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        remoteScannedTags.clear()
-        currentSection.value = AppSection.REMOTE_SCANNER
-        scannerAdvertiser.start { state ->
-            scannerSignalState.value = state
-            if (state.isAdvertising) {
-                remoteScannerLink.start { linkState ->
-                    remoteScannerLinkState.value = linkState
-                }
-                startContinuousScan()
-            }
         }
     }
 
@@ -1458,8 +1383,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateNetworkState()
-        if ((currentSectionForLocation == AppSection.VACCINATION ||
-                currentSectionForLocation == AppSection.REMOTE_SCANNER) &&
+        if (currentSectionForLocation == AppSection.VACCINATION &&
             pendingAddTagId.value == null
         ) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
@@ -1482,10 +1406,9 @@ class MainActivity : ComponentActivity() {
         scanBroadcastReceiver = null
         usbBroadcastReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
         usbBroadcastReceiver = null
-        if (::scannerAdvertiser.isInitialized) scannerAdvertiser.stop()
-        if (::remoteScannerLink.isInitialized) remoteScannerLink.release()
         stopContinuousScan()
         locationHelper.stopLocationUpdates()
+        if (::blePeripheral.isInitialized) blePeripheral.stop()
         rfidSerial.close()
         super.onDestroy()
     }
@@ -1618,8 +1541,11 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        // BLE scanner screen — send tag to tablet and show in list
         if (currentSection.value == AppSection.REMOTE_SCANNER) {
-            sendRemoteTag(t)
+            bleScannedTags.add(0, t)
+            blePeripheral.sendTag(t)
+            vibrateOnScan()
             return
         }
 
@@ -1843,18 +1769,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun sendRemoteTag(tagId: String) {
-        if (!::remoteScannerLink.isInitialized) return
-        remoteScannerLink.sendTag(tagId) { success, message ->
-            if (success) {
-                remoteScannedTags.remove(tagId)
-                remoteScannedTags.add(0, tagId)
-                vibrateOnScan()
-            } else {
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
 
     private fun handleCountScan(tagId: String) {
         val normalizedTag = normalizeForCount(tagId) ?: return
