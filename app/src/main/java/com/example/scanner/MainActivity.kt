@@ -1234,8 +1234,9 @@ class MainActivity : ComponentActivity() {
             startContinuousScan()
             return
         }
-        // Hardware trigger is a no-op on any screen other than the scan screen
-        if (currentSection.value != AppSection.VACCINATION) return
+        // Hardware trigger is a no-op on any screen other than the scan screen or BLE screen
+        if (currentSection.value != AppSection.VACCINATION &&
+            currentSection.value != AppSection.REMOTE_SCANNER) return
 
         if (continuousScanState.value) {
             stopContinuousScan()
