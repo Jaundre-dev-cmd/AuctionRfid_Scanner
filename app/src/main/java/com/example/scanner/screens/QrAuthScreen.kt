@@ -40,6 +40,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import vet.buffalo.scanner.api.authApi
 import vet.buffalo.scanner.auth.SessionManager
 import vet.buffalo.scanner.ui.theme.*
@@ -54,6 +57,13 @@ private sealed class QrAuthState {
     data object Approved : QrAuthState()
     data class Expired(val message: String = "QR code expired. Please try again.") : QrAuthState()
     data class Error(val message: String) : QrAuthState()
+}
+
+private fun friendlyQrError(e: Exception): String = when (e) {
+    is UnknownHostException,
+    is ConnectException  -> "No internet connection.\nPlease connect to the internet to use QR code login."
+    is SocketTimeoutException -> "The connection timed out.\nPlease check your internet connection and try again."
+    else                 -> "Something went wrong. Please check your connection and try again."
 }
 
 private fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap {
@@ -106,13 +116,18 @@ fun QrAuthScreen(
                 state = QrAuthState.ShowQr(qrToken = token, bitmap = bitmap)
                 Log.d(TAG, "QR auth initiated, token=${token.take(12)}...")
             } else {
-                state = QrAuthState.Error("Failed to initiate QR session (${response.code()})")
+                val friendlyMsg = when (response.code()) {
+                    500, 502, 503, 504 -> "The server is temporarily unavailable.\nPlease try again in a moment."
+                    401, 403           -> "Access denied. Please contact support."
+                    else               -> "Could not connect to the server.\nPlease try again."
+                }
+                state = QrAuthState.Error(friendlyMsg)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "initiate failed", e)
-            state = QrAuthState.Error(e.message ?: "Network error")
+            state = QrAuthState.Error(friendlyQrError(e))
         }
     }
 
@@ -328,7 +343,7 @@ fun QrAuthScreen(
                         }
 
                         is QrAuthState.Error -> {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(horizontalAlignment = Alignment.Start) {
                                 Icon(
                                     Icons.Default.ErrorOutline,
                                     contentDescription = null,
@@ -337,10 +352,19 @@ fun QrAuthScreen(
                                 )
                                 Spacer(Modifier.height(16.dp))
                                 Text(
-                                    currentState.message,
-                                    fontSize = 15.sp,
+                                    "Unable to Load QR Code",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = LoginTextPrimary,
-                                    textAlign = TextAlign.Center
+                                    textAlign = TextAlign.Start
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    currentState.message,
+                                    fontSize = 14.sp,
+                                    color = LoginTextSecondary,
+                                    textAlign = TextAlign.Start,
+                                    lineHeight = 21.sp
                                 )
                                 Spacer(Modifier.height(20.dp))
                                 Button(

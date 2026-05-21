@@ -1,8 +1,6 @@
 package vet.buffalo.scanner.screens
 
 import android.content.Context
-import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -10,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,12 +17,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -38,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import vet.buffalo.scanner.BuildConfig
 import vet.buffalo.scanner.DeviceFingerprint
@@ -54,7 +55,10 @@ fun SettingsScreen(
     onToneSelected: (Int) -> Unit,
     updateInfo: UpdateResult.UpdateAvailable? = null,
     blePeripheral: BleTagPeripheralController? = null,
-    onOpenBleScreen: () -> Unit = {}
+    onOpenBleScreen: () -> Unit = {},
+    scaleConnected: Boolean = false,
+    scaleWeight: String = "-- kg",
+    onOpenScaleScreen: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -70,8 +74,17 @@ fun SettingsScreen(
     val appVersion     = remember { "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})" }
 
     var expanded         by remember { mutableStateOf(false) }
+    var showPinDialog    by remember { mutableStateOf(false) }
     var showRegisterPage by remember { mutableStateOf(false) }
     var showFullIdDialog by remember { mutableStateOf(false) }
+
+    if (showPinDialog) {
+        AdminPinDialog(
+            onSuccess = { showPinDialog = false; showRegisterPage = true },
+            onDismiss = { showPinDialog = false }
+        )
+    }
+
     // ── Device registration page overlay ─────────────────────────────────────
     if (showRegisterPage) {
         DeviceRegistrationPage(
@@ -225,13 +238,20 @@ fun SettingsScreen(
             BleScannerCard(blePeripheral, onOpenBleScreen)
         }
 
+        // ── Link Scale card ───────────────────────────────────────────────────
+        LinkScaleNavCard(
+            isConnected = scaleConnected,
+            weight      = scaleWeight,
+            onClick     = onOpenScaleScreen
+        )
+
         // ── Admin card ────────────────────────────────────────────────────────
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
             shape = RoundedCornerShape(12.dp),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
-            onClick = { showRegisterPage = true }
+            onClick = { showPinDialog = true }
         ) {
             Row(
                 modifier = Modifier
@@ -258,6 +278,124 @@ fun SettingsScreen(
                         fontSize = 13.sp,
                         color = TextSecondary
                     )
+                }
+            }
+        }
+    }
+}
+
+// ── Admin PIN dialog ──────────────────────────────────────────────────────────
+
+private const val ADMIN_PIN = "9518"
+
+@Composable
+private fun AdminPinDialog(onSuccess: () -> Unit, onDismiss: () -> Unit) {
+    var entered  by remember { mutableStateOf("") }
+    var hasError by remember { mutableStateOf(false) }
+
+    // Auto-validate when 4 digits entered
+    LaunchedEffect(entered) {
+        if (entered.length == 4) {
+            if (entered == ADMIN_PIN) {
+                onSuccess()
+            } else {
+                hasError = true
+                kotlinx.coroutines.delay(600)
+                entered  = ""
+                hasError = false
+            }
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Lock icon
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(Primary.copy(alpha = 0.10f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = Primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Admin Access", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text("Enter PIN to continue", fontSize = 13.sp, color = TextSecondary)
+                }
+
+                // 4-dot PIN display
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    repeat(4) { index ->
+                        val filled = index < entered.length
+                        val color  = when {
+                            hasError -> Color(0xFFC62828)
+                            filled   -> Primary
+                            else     -> Color(0xFFDDDDDD)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .background(color, CircleShape)
+                        )
+                    }
+                }
+
+                if (hasError) {
+                    Text("Incorrect PIN", fontSize = 13.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Medium)
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                }
+
+                // Numpad
+                val keys = listOf("1","2","3","4","5","6","7","8","9","","0","⌫")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    keys.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { key ->
+                                when (key) {
+                                    "" -> Spacer(Modifier.size(56.dp, 40.dp))
+                                    "⌫" -> Box(
+                                        modifier = Modifier
+                                            .size(56.dp, 40.dp)
+                                            .background(Color(0xFFF5F5F5), RoundedCornerShape(8.dp))
+                                            .clickable { if (entered.isNotEmpty()) entered = entered.dropLast(1); hasError = false },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Backspace, contentDescription = "Delete", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                    else -> Box(
+                                        modifier = Modifier
+                                            .size(56.dp, 40.dp)
+                                            .border(1.dp, Color(0xFFE8E8E8), RoundedCornerShape(8.dp))
+                                            .background(Color.White, RoundedCornerShape(8.dp))
+                                            .clickable { if (entered.length < 4) { entered += key; hasError = false } },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(key, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = TextSecondary, fontSize = 14.sp)
                 }
             }
         }
@@ -504,6 +642,64 @@ private fun BleScannerCard(
                             .background(dotColor, CircleShape)
                     )
                     Text(statusText, fontSize = 13.sp, color = TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+// ── Link Scale nav card ───────────────────────────────────────────────────────
+
+@Composable
+private fun LinkScaleNavCard(
+    isConnected: Boolean,
+    weight: String,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(
+                Icons.Default.MonitorWeight,
+                contentDescription = null,
+                tint = if (isConnected) Primary else Color(0xFF9E9E9E),
+                modifier = Modifier.size(28.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Link Scale",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(
+                                if (isConnected) Color(0xFF4CAF50) else Color(0xFFBDBDBD),
+                                CircleShape
+                            )
+                    )
+                    Text(
+                        text = if (isConnected) "Connected · $weight" else "Tap to link a Bluetooth scale",
+                        fontSize = 13.sp,
+                        color = TextSecondary
+                    )
                 }
             }
         }

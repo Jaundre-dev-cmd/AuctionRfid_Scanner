@@ -1257,6 +1257,15 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
     }
 
     /**
+     * Deletes all cached animals belonging to a single farm.
+     * Call this before inserting a fresh API response so deleted animals
+     * on the server are also removed from the local cache.
+     */
+    fun deleteAnimalsForFarm(farmId: String) {
+        writableDatabase.delete(TABLE_ANIMALS, "farm_id = ?", arrayOf(farmId))
+    }
+
+    /**
      * Replaces the entire animals table with data from the API.
      * Use this after a full sync — clears stale records first.
      */

@@ -85,63 +85,52 @@ fun MyScansScreen(
     onRetrySync: (ScanTableRow) -> Unit = {},
     onNavigateBack: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
     var retryingIds by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Intercept back press while on the Animals tab — go back to Scanned Animals tab
-    BackHandler(enabled = selectedTab == 1) {
-        selectedTab = 0
-    }
-
     Column(modifier = Modifier.fillMaxSize().background(ScanBgLight)) {
-
-        // ── Tab selector (hidden when Animals tab is active for more space) ──
-        if (selectedTab == 0) {
-            Surface(color = ScanPrimary, shadowElevation = 2.dp) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    TabButton(
-                        label = "Scanned Animals",
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        onLongClick = { showExportDialog = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TabButton(
-                        label = "Animals",
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        modifier = Modifier.weight(1f)
+        // ── Toolbar row ───────────────────────────────────────────────────────
+        Surface(color = ScanPrimary, shadowElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Scanned Animals",
+                    color = ScanTextLight,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { showExportDialog = true }) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = "Export CSV",
+                        tint = ScanTextLight,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
         }
 
-        // ── Content ───────────────────────────────────────────────────────────
-        if (selectedTab == 0) {
-            ScannedAnimalsTab(
-                allScans = allScans,
-                retryingIds = retryingIds,
-                onRetrySync = { row ->
-                    retryingIds = retryingIds + row.scan.id
-                    onRetrySync(row)
-                    // Clear the spinning indicator after 5 s so it doesn't spin forever
-                    scope.launch {
-                        kotlinx.coroutines.delay(5_000)
-                        retryingIds = retryingIds - row.scan.id
-                    }
+        ScannedAnimalsTab(
+            allScans = allScans,
+            retryingIds = retryingIds,
+            onRetrySync = { row ->
+                retryingIds = retryingIds + row.scan.id
+                onRetrySync(row)
+                // Clear the spinning indicator after 5 s so it doesn't spin forever
+                scope.launch {
+                    kotlinx.coroutines.delay(5_000)
+                    retryingIds = retryingIds - row.scan.id
                 }
-            )
-        } else {
-            // When on the Animals tab, back returns to the Scanned Animals tab
-            MyAnimalsScreen(
-                animals = animals,
-                onBack  = { selectedTab = 0 }
-            )
-        }
+            }
+        )
     }
 
     // ── Export confirmation dialog ────────────────────────────────────────────

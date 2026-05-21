@@ -18,12 +18,13 @@ enum class AppSection(val title: String) {
     WEIGHT_IN("Weight In"),
     COUNT("Count"),
     MY_SCANS("My Scans"),
-    MY_PERSONS("My Persons"),
+    MY_PERSONS("My Animals"),
     ADD_TAG("Add Tag"),
     DOB("DOB"),
     GROUPS("Groups"),
     REMOTE_SCANNER("BLE Scanner"),
-    SETTINGS("Settings");
+    SETTINGS("Settings"),
+    WEIGHT_SCALE("Link Scale");
 
     val showBackButton: Boolean get() = this != HOME
 }
@@ -44,6 +45,7 @@ fun navigateBack(
     }
     return when (current) {
         AppSection.VACCINE_SELECTION -> AppSection.MEDICINE_TYPE_SELECTION to addingFunctionToSession
+        AppSection.WEIGHT_SCALE      -> AppSection.SETTINGS to addingFunctionToSession
         else -> AppSection.HOME to addingFunctionToSession
     }
 }

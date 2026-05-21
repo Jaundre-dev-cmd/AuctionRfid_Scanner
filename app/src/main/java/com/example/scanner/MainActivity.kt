@@ -69,7 +69,7 @@ import vet.buffalo.scanner.animalInfo.AddTagDialog
 import vet.buffalo.scanner.screens.LoginScreen
 import vet.buffalo.scanner.screens.ProfileScreen
 import vet.buffalo.scanner.screens.MyScansScreen
-import vet.buffalo.scanner.screens.MyPersonsScreen
+import vet.buffalo.scanner.screens.MyAnimalsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
 import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
@@ -91,6 +91,8 @@ import vet.buffalo.scanner.update.OtaUpdateManager
 import vet.buffalo.scanner.update.UpdateResult
 import vet.buffalo.scanner.connection.BleTagPeripheralController
 import vet.buffalo.scanner.screens.BleScreen
+import vet.buffalo.scanner.screens.WeightScreen
+import androidx.activity.viewModels
 import java.util.*
 
 private const val TAG_LOCATION = "ScannerLocation"
@@ -211,6 +213,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var blePeripheral: BleTagPeripheralController
     /** Tags scanned while the BLE Scanner screen is open, shown in the list. */
     private val bleScannedTags = mutableStateListOf<String>()
+    /** ViewModel that owns the Bluetooth scale (GMT-X1) connection. */
+    private val weightViewModel: WeightViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -344,8 +348,19 @@ class MainActivity : ComponentActivity() {
             ScannerTheme {
                 val context = LocalContext.current
                 val sessionManager = remember(context) { SessionManager(context.applicationContext) }
+                val weightState by weightViewModel.weightState.collectAsState()
                 // Sync with class-level so dispatchKeyEvent can navigate
                 var selectedSection by currentSection
+
+                // ── Auto-navigate to Settings once scale connects ──────────
+                // When the user taps a device on the WeightScreen and the GATT
+                // connection is established, take them back to Settings so they
+                // can see the "Scale Connected" status and live weight.
+                LaunchedEffect(weightState.isConnected) {
+                    if (weightState.isConnected && selectedSection == AppSection.WEIGHT_SCALE) {
+                        selectedSection = AppSection.SETTINGS
+                    }
+                }
                 // selectedVaccine / selectedMedicineId are class-level mutableStateOf — read below with .value
                 var activeFunctions by remember { mutableStateOf(setOf<AppSection>()) }
                 var addingFunctionToSession by remember { mutableStateOf(false) }
@@ -1011,13 +1026,30 @@ class MainActivity : ComponentActivity() {
                                         scanSyncManager.retrySingleScan(row.scan.id)
                                     }
                                 )
-                                AppSection.MY_PERSONS -> MyPersonsScreen()
+                                AppSection.MY_PERSONS -> MyAnimalsScreen(
+                                    onBack = { selectedSection = AppSection.HOME }
+                                )
                                 AppSection.SETTINGS -> SettingsScreen(
                                     currentTone = -1,
                                     onToneSelected = {},
                                     updateInfo = updateInfo.value,
                                     blePeripheral = blePeripheral,
-                                    onOpenBleScreen = { selectedSection = AppSection.REMOTE_SCANNER }
+                                    onOpenBleScreen = { selectedSection = AppSection.REMOTE_SCANNER },
+                                    scaleConnected = weightState.isConnected,
+                                    scaleWeight    = weightState.formattedWeight(),
+                                    onOpenScaleScreen = { selectedSection = AppSection.WEIGHT_SCALE }
+                                )
+                                AppSection.WEIGHT_SCALE -> WeightScreen(
+                                    scaleConnected  = weightState.isConnected,
+                                    scaleWeight     = weightState.formattedWeight(),
+                                    scaleStatusText = weightState.statusText,
+                                    scaleIsStable   = weightState.isStable,
+                                    scaleIsZero     = weightState.isZero,
+                                    scaleIsNet      = weightState.isNet,
+                                    scaleIsOverflow = weightState.isOverflow,
+                                    scaleError      = weightState.error,
+                                    onConnect       = { device -> weightViewModel.connect(device) },
+                                    onDisconnect    = { weightViewModel.disconnect() }
                                 )
                             }
                         }
@@ -1027,10 +1059,13 @@ class MainActivity : ComponentActivity() {
                     editingTag?.let { tagToEdit ->
                         AddTagDialog(
                             prefillVisualNumber = tagToEdit.visualTagNumber ?: "",
-                            prefillWeight = tagToEdit.weight,
-                            prefillSex = tagToEdit.sex,
-                            prefillDob = tagToEdit.dob,
+                            prefillWeight   = tagToEdit.weight,
+                            prefillSex      = tagToEdit.sex,
+                            prefillDob      = tagToEdit.dob,
                             prefillPregnant = tagToEdit.isPregnant,
+                            activeWeight    = true,
+                            scaleConnected  = weightState.isConnected,
+                            liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 // Stamp a new timestamp so the buffer table entry reflects
                                 // when the data was updated, not when it was first scanned.
@@ -1079,9 +1114,11 @@ class MainActivity : ComponentActivity() {
                             prefillSex          = pendingAddTag.sex,
                             prefillDob          = pendingAddTag.dob,
                             prefillPregnant     = pendingAddTag.isPregnant,
-                            activeAddTag = AppSection.ADD_TAG in activeFunctions,
-                            activeWeight = AppSection.WEIGHT_IN in activeFunctions,
-                            activeDob    = AppSection.DOB in activeFunctions,
+                            activeAddTag    = AppSection.ADD_TAG in activeFunctions,
+                            activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
+                            activeDob       = AppSection.DOB in activeFunctions,
+                            scaleConnected  = weightState.isConnected,
+                            liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
@@ -1103,8 +1140,10 @@ class MainActivity : ComponentActivity() {
                         val curLat = latestLocation.value?.latitude ?: manualLocation.value?.first
                         val curLng = latestLocation.value?.longitude ?: manualLocation.value?.second
                         AddTagDialog(
-                            activeWeight = AppSection.WEIGHT_IN in activeFunctions,
-                            activeDob    = AppSection.DOB in activeFunctions,
+                            activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
+                            activeDob       = AppSection.DOB in activeFunctions,
+                            scaleConnected  = weightState.isConnected,
+                            liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()

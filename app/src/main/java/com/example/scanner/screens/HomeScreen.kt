@@ -16,7 +16,7 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.NoteAdd
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
@@ -263,14 +263,14 @@ internal fun HomeMenuScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Default.Person,
+                                    Icons.Default.Pets,
                                     contentDescription = null,
                                     tint = ScanPrimary,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
                             Text(
-                                "My Persons",
+                                "My Animals",
                                 color = ScanTextDark,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,

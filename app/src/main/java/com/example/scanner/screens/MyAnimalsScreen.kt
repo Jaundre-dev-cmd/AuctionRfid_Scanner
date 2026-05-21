@@ -11,9 +11,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.filled.Agriculture
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -460,11 +463,14 @@ private fun FarmAnimalsPage(
                     val resp = vet.buffalo.scanner.api.authApi.getAnimalsByBunrUuid(uuid)
                     if (resp.isSuccessful) {
                         val fresh = parseAnimals(resp.body())
+                        // Clear this farm's cached animals first so any animals
+                        // deleted on the server are also removed locally.
+                        scanDb.deleteAnimalsForFarm(farm.id.toString())
                         fresh.forEach { scanDb.upsertAnimal(it) }
                         farmAnimals = scanDb.getAnimalsForFarm(farm.id.toString())
                     }
                 } catch (_: Exception) {
-                    // Offline or server error — cached data is the truth
+                    // Offline or server error — keep showing cached data as-is
                 }
             }
         }
@@ -519,6 +525,7 @@ private fun FarmAnimalsPage(
                 }
             }
             farmAnimals.isEmpty() -> {
+                val context = LocalContext.current
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -540,12 +547,35 @@ private fun FarmAnimalsPage(
                             )
                         }
                         Text(
-                            "Animals for this farm will appear here once the API is connected.",
-                            color      = TEXT_LIGHT,
+                            "No animals found on this farm.",
+                            color      = TEXT_DARK,
                             textAlign  = TextAlign.Center,
-                            fontSize   = 14.sp,
-                            lineHeight = 22.sp
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize   = 15.sp
                         )
+                        Text(
+                            "Add your animals on the Buffalo Analytics website and they will appear here automatically.",
+                            color      = TEXT_SECONDARY,
+                            textAlign  = TextAlign.Center,
+                            fontSize   = 13.sp,
+                            lineHeight = 20.sp
+                        )
+                        Button(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://app.buffalo.vet"))
+                                context.startActivity(intent)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PRIMARY_COLOR),
+                            shape  = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.OpenInBrowser,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Go to Buffalo Analytics", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

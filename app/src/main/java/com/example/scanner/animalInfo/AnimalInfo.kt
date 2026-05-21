@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,7 +55,86 @@ private val InputActiveBg = Color(0xFFF0F8F8)
 private val MutedBg       = Color(0xFFF2F2F2)
 
 /**
+ * Displays the live weight coming from a connected BLE scale.
+ *
+ * Drop this anywhere you need a weight field — it handles its own display and
+ * notifies the parent of every new reading via [onWeightChange]. The user can
+ * tap "Enter manually" to switch to typed input instead.
+ *
+ * @param liveWeight      Latest weight from scale in kg (e.g. 385.5). Null = waiting for reading.
+ * @param onWeightChange  Called with the current weight value whenever it updates.
+ * @param onEnterManually Called when user wants to type the weight themselves.
+ * @param modifier        Standard Compose modifier.
+ */
+@Composable
+fun ScaleWeightDisplay(
+    liveWeight:      Double?,
+    onWeightChange:  (Double?) -> Unit,
+    onEnterManually: () -> Unit,
+    modifier:        Modifier = Modifier
+) {
+    val hasWeight = liveWeight != null && liveWeight > 0
+    val label     = if (hasWeight) "${liveWeight!!.toInt()} kg" else "Reading…"
+
+    LaunchedEffect(liveWeight) {
+        onWeightChange(liveWeight)
+    }
+
+    Surface(
+        shape    = RoundedCornerShape(12.dp),
+        color    = GreenSurface,
+        border   = BorderStroke(2.dp, GreenAccent),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier            = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment    = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(GreenAccent, CircleShape)
+                )
+                Text(
+                    text          = "LIVE FROM SCALE",
+                    fontSize      = 10.sp,
+                    fontWeight    = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color         = GreenAccent
+                )
+            }
+
+            Text(
+                text       = label,
+                fontSize   = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color      = if (hasWeight) GreenAccent else LabelColor
+            )
+
+            TextButton(
+                onClick        = onEnterManually,
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Text(
+                    "Enter manually instead",
+                    fontSize = 11.sp,
+                    color    = LabelColor
+                )
+            }
+        }
+    }
+}
+
+/**
  * Full-screen tag entry overlay — flat, no section boxes, no header bar.
+ *
+ * When [scaleConnected] is true and [activeWeight] is true, [ScaleWeightDisplay]
+ * is shown instead of the manual weight field and auto-fills the weight from the
+ * live scale reading. The user can still tap "Enter manually" to type instead.
  */
 @Composable
 fun AddTagDialog(
@@ -64,6 +146,8 @@ fun AddTagDialog(
     activeAddTag: Boolean = true,
     activeWeight: Boolean = true,
     activeDob: Boolean = false,
+    scaleConnected: Boolean = false,
+    liveScaleWeight: Double? = null,
     onSave: (visualTagNumber: String?, weight: Double?, sex: String?, dob: String?, isPregnant: Boolean?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -78,6 +162,25 @@ fun AddTagDialog(
     var showCalendar     by remember { mutableStateOf(false) }
     var activeField      by remember { mutableStateOf<String?>(null) }
 
+    // True while the weight field is being auto-filled from the live scale.
+    // Flips to false when the user taps "Enter manually".
+    var useScaleWeight      by remember {
+        mutableStateOf(scaleConnected && activeWeight && liveScaleWeight != null && liveScaleWeight > 0)
+    }
+    // Set to true when the user chooses to type manually — stops the scale from
+    // overriding their typed value with new readings.
+    var manuallyOverridden  by remember { mutableStateOf(false) }
+
+    // When a live reading arrives and the user hasn't manually overridden,
+    // automatically switch to scale mode (catches the case where the dialog
+    // opened before the first weight packet arrived from the scale).
+    LaunchedEffect(liveScaleWeight) {
+        if (scaleConnected && activeWeight && !manuallyOverridden &&
+            liveScaleWeight != null && liveScaleWeight > 0 && weightText.isEmpty()) {
+            useScaleWeight = true
+        }
+    }
+
     val scrollState = rememberScrollState()
     val isRescan    = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
 
@@ -88,8 +191,9 @@ fun AddTagDialog(
     //  - Otherwise leave nothing focused (user can still tap any field).
     LaunchedEffect(Unit) {
         activeField = when {
-            activeAddTag && !isRescan -> "tag"
-            activeWeight -> "weight"
+            isRescan     -> null                              // existing tag — don't auto-open any keyboard
+            activeAddTag -> "tag"                            // new tag + Add Tag mode → focus TAG
+            activeWeight -> "weight"                         // new tag + Weight mode → focus WEIGHT
             else         -> null
         }
     }
@@ -153,7 +257,8 @@ fun AddTagDialog(
                 // ── Tag + Weight ──────────────────────────────────────────────
                 Row(
                     modifier              = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment     = Alignment.Top
                 ) {
                     FlatInputField(
                         value    = tagText,
@@ -163,13 +268,68 @@ fun AddTagDialog(
                         onClick  = { activeField = "tag" },
                         modifier = Modifier.weight(1f)
                     )
-                    FlatInputField(
-                        value    = weightText,
-                        label    = "WEIGHT (kg)",
-                        hint     = "0",
-                        isActive = activeField == "weight",
-                        onClick  = { activeField = "weight" },
-                        modifier = Modifier.weight(1f)
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        FlatInputField(
+                            value    = weightText,
+                            label    = "WEIGHT (kg)",
+                            hint     = "0",
+                            isActive = activeField == "weight",
+                            onClick  = { activeField = "weight" },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        // "Link Weight" button — only shown when scale is connected
+                        if (scaleConnected && activeWeight) {
+                            val hasReading = liveScaleWeight != null && liveScaleWeight > 0
+                            Button(
+                                onClick = {
+                                    if (hasReading) {
+                                        weightText         = liveScaleWeight!!.toInt().toString()
+                                        useScaleWeight     = true
+                                        manuallyOverridden = false
+                                        activeField        = null
+                                    }
+                                },
+                                enabled        = hasReading,
+                                shape          = RoundedCornerShape(8.dp),
+                                colors         = ButtonDefaults.buttonColors(
+                                    containerColor = GreenAccent,
+                                    disabledContainerColor = Color(0xFFB2DFDB)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier       = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .height(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.MonitorWeight,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    if (hasReading) "Link Weight" else "Waiting…",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ── Live weight display (when linked to scale) ─────────────────
+                if (scaleConnected && activeWeight && useScaleWeight) {
+                    ScaleWeightDisplay(
+                        liveWeight     = liveScaleWeight,
+                        onWeightChange = { value ->
+                            if (value != null && value > 0) weightText = value.toInt().toString()
+                        },
+                        onEnterManually = {
+                            useScaleWeight     = false
+                            manuallyOverridden = true
+                            activeField        = "weight"
+                        }
                     )
                 }
 
@@ -395,10 +555,8 @@ fun AddTagDialog(
                     }
                 },
                 onDone = {
-                    when (activeField) {
-                        "tag"    -> activeField = if (activeWeight) "weight" else null
-                        "weight" -> activeField = null
-                    }
+                    // Always close the keyboard on Done — never auto-jump between fields
+                    activeField = null
                 }
             )
         }
@@ -538,7 +696,7 @@ private val approxAgeOptions = listOf(
     AgeOption("10y", years = 10)
 )
 
-private val dobFormat = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
+private val dobFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
 private fun calculateDob(option: AgeOption): String {
     val cal = Calendar.getInstance()
