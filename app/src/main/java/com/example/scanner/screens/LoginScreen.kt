@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package vet.buffalo.scanner.screens
 
 import android.app.Activity
@@ -9,6 +11,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,6 +71,11 @@ fun LoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
+    val imeVisible = WindowInsets.isImeVisible
+    val logoSize by animateDpAsState(
+        targetValue = if (imeVisible) 90.dp else 260.dp,
+        label = "logoSize"
+    )
     val context = LocalContext.current
     val activity = context.findActivity()
     val scope = rememberCoroutineScope()
@@ -137,40 +147,41 @@ fun LoginScreen(
                     painter = painterResource(R.drawable.new_logo),
                     contentDescription = "Buffalo Analytics logo",
                     modifier = Modifier
-                        .size(260.dp)
-                        .padding(top = 8.dp),
+                        .size(logoSize)
+                        .padding(top = if (imeVisible) 4.dp else 8.dp),
                     contentScale = ContentScale.Fit
                 )
-                Box(
-                    modifier = Modifier
-                        .offset(y = (-60).dp)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .drawBehind {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        LoginAccent,
-                                        LoginAccent,
-                                        Color.Transparent
-                                    ),
-                                    startX = 0f,
-                                    endX = size.width
+                if (!imeVisible) {
+                    Box(
+                        modifier = Modifier
+                            .offset(y = (-60).dp)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .drawBehind {
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            LoginAccent,
+                                            LoginAccent,
+                                            Color.Transparent
+                                        ),
+                                        startX = 0f,
+                                        endX = size.width
+                                    )
                                 )
-                            )
-                            
-                        }
-                ) {}
-                Text(
-                    "TAG SCANNING · ANIMAL ID",
-                    fontSize = 11.sp,
-                    color = LoginTextSecondary,
-                    letterSpacing = 1.5.sp,
-                    modifier = Modifier.offset(y = (-56).dp)
-                )
-                Spacer(modifier = Modifier.height((-32).dp))
+                            }
+                    ) {}
+                    Text(
+                        "TAG SCANNING · ANIMAL ID",
+                        fontSize = 11.sp,
+                        color = LoginTextSecondary,
+                        letterSpacing = 1.5.sp,
+                        modifier = Modifier.offset(y = (-56).dp)
+                    )
+                    Spacer(modifier = Modifier.height((-32).dp))
+                }
 
                 // QR Code login - FIRST
                 OutlinedButton(
@@ -245,8 +256,8 @@ fun LoginScreen(
                             if (it.isFocused) {
                                 onKeepBarsHidden()
                                 scope.launch {
-                                    delay(120)
-                                    scrollState.animateScrollTo((scrollState.maxValue * 0.55f).toInt())
+                                    delay(300)
+                                    scrollState.animateScrollTo((scrollState.maxValue * 0.6f).toInt())
                                 }
                             }
                         },
@@ -285,8 +296,8 @@ fun LoginScreen(
                             if (it.isFocused) {
                                 onKeepBarsHidden()
                                 scope.launch {
-                                    delay(120)
-                                    scrollState.animateScrollTo((scrollState.maxValue * 0.72f).toInt())
+                                    delay(300)
+                                    scrollState.animateScrollTo(Int.MAX_VALUE)
                                 }
                             }
                         },
