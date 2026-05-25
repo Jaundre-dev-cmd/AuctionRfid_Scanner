@@ -22,7 +22,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MonitorWeight
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,9 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import vet.buffalo.scanner.data.AnimalRecord
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
@@ -143,12 +148,26 @@ fun AddTagDialog(
     prefillSex: String? = null,
     prefillDob: String? = null,
     prefillPregnant: Boolean? = null,
+    /** Electronic RFID read from the scanner (not the visual ear number). */
+    scannedRfidTag: String = "",
+    /** Animal already associated with this RFID in the local farm cache, if any. */
+    linkedAnimal: AnimalRecord? = null,
+    /** Animals on the selected farm that can be linked to this RFID. */
+    linkableAnimals: List<AnimalRecord> = emptyList(),
     activeAddTag: Boolean = true,
     activeWeight: Boolean = true,
     activeDob: Boolean = false,
     scaleConnected: Boolean = false,
     liveScaleWeight: Double? = null,
     onSave: (visualTagNumber: String?, weight: Double?, sex: String?, dob: String?, isPregnant: Boolean?) -> Unit,
+    onSaveWithLinkedAnimal: ((
+        visualTagNumber: String?,
+        weight: Double?,
+        sex: String?,
+        dob: String?,
+        isPregnant: Boolean?,
+        linkedAnimalUuid: String?
+    ) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var tagText          by remember { mutableStateOf(prefillVisualNumber) }
@@ -170,6 +189,39 @@ fun AddTagDialog(
     // Set to true when the user chooses to type manually — stops the scale from
     // overriding their typed value with new readings.
     var manuallyOverridden  by remember { mutableStateOf(false) }
+
+    val showAnimalLinking = scannedRfidTag.isNotBlank()
+    val normalizedScannedRfid = remember(scannedRfidTag) { normalizeRfidDigits(scannedRfidTag) }
+    val autoLinked = remember(linkedAnimal, linkableAnimals, scannedRfidTag) {
+        linkedAnimal ?: linkableAnimals.firstOrNull { animal ->
+            val rfid = animal.rfidTag ?: return@firstOrNull false
+            normalizeRfidDigits(rfid) == normalizedScannedRfid
+        }
+    }
+    var selectedAnimalUuid by remember(autoLinked?.id) { mutableStateOf(autoLinked?.id) }
+    LaunchedEffect(autoLinked?.id) {
+        if (selectedAnimalUuid == null) selectedAnimalUuid = autoLinked?.id
+    }
+    LaunchedEffect(selectedAnimalUuid, linkableAnimals) {
+        val animal = linkableAnimals.firstOrNull { it.id == selectedAnimalUuid } ?: return@LaunchedEffect
+        if (tagText.isBlank() && !animal.visualTag.isNullOrBlank()) tagText = animal.visualTag!!
+        if (selectedSex == null && animal.sex != null) selectedSex = animal.sex
+        if (calculatedDob == null && !animal.dateOfBirth.isNullOrBlank()) {
+            calculatedDob = animal.dateOfBirth
+            selectedAgeLabel = dobToAgeLabel(animal.dateOfBirth)
+        }
+    }
+    val linkCandidates = remember(linkableAnimals, normalizedScannedRfid) {
+        linkableAnimals
+            .filter { animal ->
+                val rfid = animal.rfidTag
+                rfid.isNullOrBlank() || normalizeRfidDigits(rfid) != normalizedScannedRfid
+            }
+            .sortedBy { (it.visualTag ?: it.name ?: it.id).lowercase() }
+    }
+    val selectedAnimal = remember(selectedAnimalUuid, linkableAnimals) {
+        linkableAnimals.firstOrNull { it.id == selectedAnimalUuid }
+    }
 
     // When a live reading arrives and the user hasn't manually overridden,
     // automatically switch to scale mode (catches the case where the dialog
@@ -209,13 +261,13 @@ fun AddTagDialog(
 
     fun save() {
         activeField = null
-        onSave(
-            tagText.trim().ifBlank { null },
-            weightText.toDoubleOrNull()?.takeIf { it > 0.0 },
-            selectedSex,
-            calculatedDob,
-            selectedPregnant
-        )
+        val visualTag = tagText.trim().ifBlank { null }
+        val weight = weightText.toDoubleOrNull()?.takeIf { it > 0.0 }
+        if (onSaveWithLinkedAnimal != null) {
+            onSaveWithLinkedAnimal(visualTag, weight, selectedSex, calculatedDob, selectedPregnant, selectedAnimalUuid)
+        } else {
+            onSave(visualTag, weight, selectedSex, calculatedDob, selectedPregnant)
+        }
     }
 
     Box(
@@ -253,6 +305,16 @@ fun AddTagDialog(
                     .padding(top = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
+
+                if (showAnimalLinking) {
+                    AnimalRfidLinkSection(
+                        scannedRfidTag      = scannedRfidTag,
+                        selectedAnimal      = selectedAnimal,
+                        linkCandidates      = linkCandidates,
+                        onSelectAnimal      = { selectedAnimalUuid = it },
+                        onUnlink            = { selectedAnimalUuid = null }
+                    )
+                }
 
                 // ── Tag + Weight ──────────────────────────────────────────────
                 Row(
@@ -561,6 +623,158 @@ fun AddTagDialog(
             )
         }
     }
+}
+
+// ── RFID ↔ animal linking (farm cache) ────────────────────────────────────────
+
+internal fun normalizeRfidDigits(tag: String): String =
+    tag.filter { it.isDigit() }.ifBlank { tag.trim() }
+
+@Composable
+private fun AnimalRfidLinkSection(
+    scannedRfidTag: String,
+    selectedAnimal: AnimalRecord?,
+    linkCandidates: List<AnimalRecord>,
+    onSelectAnimal: (String) -> Unit,
+    onUnlink: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel("RFID TAG")
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MutedBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                scannedRfidTag,
+                modifier   = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                fontSize   = 14.sp,
+                fontFamily = FontFamily.Monospace,
+                color      = TextPrimary
+            )
+        }
+
+        SectionLabel("LINK TO ANIMAL")
+        if (selectedAnimal != null) {
+            LinkedAnimalCard(
+                animal   = selectedAnimal,
+                onUnlink = onUnlink
+            )
+        } else {
+            Text(
+                "No animal linked yet. Choose one below to attach this RFID.",
+                fontSize = 13.sp,
+                color    = LabelColor,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+        }
+
+        if (linkCandidates.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                linkCandidates.take(12).forEach { animal ->
+                    val selected = selectedAnimal?.id == animal.id
+                    Surface(
+                        shape    = RoundedCornerShape(12.dp),
+                        color    = if (selected) TealSurface else CardBg,
+                        border   = BorderStroke(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) TealPrimary else InputBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectAnimal(animal.id) }
+                    ) {
+                        Row(
+                            modifier          = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Pets,
+                                contentDescription = null,
+                                tint     = if (selected) TealPrimary else LabelColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    animalLabel(animal),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize   = 15.sp,
+                                    color      = TextPrimary
+                                )
+                                val sub = buildList {
+                                    animal.species?.let { add(it) }
+                                    animal.sex?.let { add(if (it == "M") "Male" else if (it == "F") "Female" else it) }
+                                    if (animal.rfidTag.isNullOrBlank()) add("No RFID")
+                                }.joinToString(" · ")
+                                if (sub.isNotBlank()) {
+                                    Text(sub, fontSize = 12.sp, color = LabelColor)
+                                }
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Default.Link,
+                                    contentDescription = "Linked",
+                                    tint     = TealPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (selectedAnimal == null) {
+            Text(
+                "No unlinked animals on this farm. Sync animals from My Animals first.",
+                fontSize = 12.sp,
+                color    = LabelColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkedAnimalCard(animal: AnimalRecord, onUnlink: () -> Unit) {
+    Surface(
+        shape  = RoundedCornerShape(12.dp),
+        color  = TealSurface,
+        border = BorderStroke(2.dp, TealPrimary),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier          = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.Link, null, tint = TealPrimary, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    animalLabel(animal),
+                    fontWeight = FontWeight.Bold,
+                    fontSize   = 15.sp,
+                    color      = TealPrimary
+                )
+                val sub = listOfNotNull(
+                    animal.species,
+                    animal.rfidTag?.let { "RFID $it" }
+                ).joinToString(" · ")
+                if (sub.isNotBlank()) {
+                    Text(sub, fontSize = 12.sp, color = TextSecondary)
+                }
+            }
+            TextButton(onClick = onUnlink, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Icon(Icons.Default.LinkOff, null, modifier = Modifier.size(16.dp), tint = LabelColor)
+                Spacer(Modifier.width(4.dp))
+                Text("Unlink", fontSize = 12.sp, color = LabelColor)
+            }
+        }
+    }
+}
+
+private fun animalLabel(animal: AnimalRecord): String = when {
+    !animal.visualTag.isNullOrBlank() -> animal.visualTag!!
+    !animal.name.isNullOrBlank()      -> animal.name!!
+    else                              -> "Animal ${animal.animalId ?: animal.id.take(8)}"
 }
 
 // ── Tiny section label ────────────────────────────────────────────────────────
