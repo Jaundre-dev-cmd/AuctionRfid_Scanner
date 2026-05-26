@@ -182,6 +182,8 @@ class MainActivity : ComponentActivity() {
     private val selectedCountFarmId = mutableStateOf<String?>(null)
     private val countFarmAnimals = mutableStateListOf<AnimalRecord>()
     private val countedAnimalTagIds = mutableStateOf(setOf<String>())
+    /** Animals for the currently selected farm — used for RFID linking in AddTagDialog. */
+    private val sessionFarmAnimals = mutableStateListOf<AnimalRecord>()
     private val countScannedTags = mutableStateListOf<ScannedTag>()
 
     /** True only when the Vaccinate function is active in the current scanning session. */
@@ -804,6 +806,14 @@ class MainActivity : ComponentActivity() {
                                             "ScannerBulkScan",
                                             "Farm assignment: person_id=${farmSelection.personId} bunr_id=${farmSelection.bunrId} (${farmSelection.personName} / ${farmSelection.bunrName})"
                                         )
+                                        // Load farm animals for RFID linking in AddTagDialog (all session types)
+                                        lifecycleScope.launch {
+                                            val animals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.getAnimalsForFarm(farmSelection.bunrId.toString())
+                                            }
+                                            sessionFarmAnimals.clear()
+                                            sessionFarmAnimals.addAll(animals)
+                                        }
                                         activeFunctions = pendingFunctions
                                         if (AppSection.COUNT in pendingFunctions) {
                                             selectedCountFarmId.value = farmSelection.bunrId.toString()
@@ -829,6 +839,7 @@ class MainActivity : ComponentActivity() {
                                         selectedBunrId.value     = null
                                         selectedPersonName.value = null
                                         selectedFarmName.value   = null
+                                        sessionFarmAnimals.clear()
                                         if (AppSection.COUNT in pendingFunctions) {
                                             Toast.makeText(this@MainActivity, "Please select a farm to count animals", Toast.LENGTH_SHORT).show()
                                         } else if (AppSection.VACCINATION in pendingFunctions) {
@@ -1114,6 +1125,8 @@ class MainActivity : ComponentActivity() {
                             prefillSex          = pendingAddTag.sex,
                             prefillDob          = pendingAddTag.dob,
                             prefillPregnant     = pendingAddTag.isPregnant,
+                            scannedRfidTag  = pendingAddTag.tagId,
+                            linkableAnimals = sessionFarmAnimals,
                             activeAddTag    = AppSection.ADD_TAG in activeFunctions,
                             activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
                             activeDob       = AppSection.DOB in activeFunctions,
