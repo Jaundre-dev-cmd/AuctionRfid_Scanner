@@ -6,34 +6,44 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clipScrollableContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,88 +69,73 @@ private val InputBorder   = Color(0xFFDDDDDD)
 private val InputActiveBg = Color(0xFFF0F8F8)
 private val MutedBg       = Color(0xFFF2F2F2)
 
-/**
- * Displays the live weight coming from a connected BLE scale.
- *
- * Drop this anywhere you need a weight field — it handles its own display and
- * notifies the parent of every new reading via [onWeightChange]. The user can
- * tap "Enter manually" to switch to typed input instead.
- *
- * @param liveWeight      Latest weight from scale in kg (e.g. 385.5). Null = waiting for reading.
- * @param onWeightChange  Called with the current weight value whenever it updates.
- * @param onEnterManually Called when user wants to type the weight themselves.
- * @param modifier        Standard Compose modifier.
- */
+private val ActionBarHeight = 74.dp
+private val ApproxKeyboardHeight = 250.dp
+
 @Composable
 fun ScaleWeightDisplay(
-    liveWeight:      Double?,
-    onWeightChange:  (Double?) -> Unit,
+    liveWeight: Double?,
+    onWeightChange: (Double?) -> Unit,
     onEnterManually: () -> Unit,
-    modifier:        Modifier = Modifier
+    modifier: Modifier = Modifier
 ) {
     val hasWeight = liveWeight != null && liveWeight > 0
-    val label     = if (hasWeight) "${liveWeight!!.toInt()} kg" else "Reading…"
+    val label = if (hasWeight) "${liveWeight!!.toInt()} kg" else "Reading…"
 
     LaunchedEffect(liveWeight) {
         onWeightChange(liveWeight)
     }
 
     Surface(
-        shape    = RoundedCornerShape(12.dp),
-        color    = GreenSurface,
-        border   = BorderStroke(2.dp, GreenAccent),
+        shape = RoundedCornerShape(14.dp),
+        color = GreenSurface,
+        border = BorderStroke(1.dp, Color(0xFFB7DDBB)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier            = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                verticalAlignment    = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(7.dp)
                         .background(GreenAccent, CircleShape)
                 )
+
                 Text(
-                    text          = "LIVE FROM SCALE",
-                    fontSize      = 10.sp,
-                    fontWeight    = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color         = GreenAccent
+                    text = "LIVE SCALE",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = GreenAccent
                 )
             }
 
             Text(
-                text       = label,
-                fontSize   = 36.sp,
+                text = label,
+                fontSize = 32.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color      = if (hasWeight) GreenAccent else LabelColor
+                color = if (hasWeight) GreenAccent else LabelColor
             )
 
             TextButton(
-                onClick        = onEnterManually,
+                onClick = onEnterManually,
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(
-                    "Enter manually instead",
+                    text = "Enter manually instead",
                     fontSize = 11.sp,
-                    color    = LabelColor
+                    color = LabelColor
                 )
             }
         }
     }
 }
 
-/**
- * Full-screen tag entry overlay — flat, no section boxes, no header bar.
- *
- * When [scaleConnected] is true and [activeWeight] is true, [ScaleWeightDisplay]
- * is shown instead of the manual weight field and auto-fills the weight from the
- * live scale reading. The user can still tap "Enter manually" to type instead.
- */
 @Composable
 fun AddTagDialog(
     prefillVisualNumber: String = "",
@@ -148,18 +143,21 @@ fun AddTagDialog(
     prefillSex: String? = null,
     prefillDob: String? = null,
     prefillPregnant: Boolean? = null,
-    /** Electronic RFID read from the scanner (not the visual ear number). */
     scannedRfidTag: String = "",
-    /** Animal already associated with this RFID in the local farm cache, if any. */
     linkedAnimal: AnimalRecord? = null,
-    /** Animals on the selected farm that can be linked to this RFID. */
     linkableAnimals: List<AnimalRecord> = emptyList(),
     activeAddTag: Boolean = true,
     activeWeight: Boolean = true,
     activeDob: Boolean = false,
     scaleConnected: Boolean = false,
     liveScaleWeight: Double? = null,
-    onSave: (visualTagNumber: String?, weight: Double?, sex: String?, dob: String?, isPregnant: Boolean?) -> Unit,
+    onSave: (
+        visualTagNumber: String?,
+        weight: Double?,
+        sex: String?,
+        dob: String?,
+        isPregnant: Boolean?
+    ) -> Unit,
     onSaveWithLinkedAnimal: ((
         visualTagNumber: String?,
         weight: Double?,
@@ -170,47 +168,51 @@ fun AddTagDialog(
     ) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    var tagText          by remember { mutableStateOf(prefillVisualNumber) }
-    var weightText       by remember {
-        mutableStateOf(if (prefillWeight != null && prefillWeight > 0) prefillWeight.toInt().toString() else "")
-    }
-    var selectedSex      by remember { mutableStateOf(prefillSex) }
-    var selectedAgeLabel by remember { mutableStateOf(dobToAgeLabel(prefillDob)) }
-    var calculatedDob    by remember { mutableStateOf(prefillDob) }
-    var selectedPregnant by remember { mutableStateOf(prefillPregnant) }
-    var showCalendar     by remember { mutableStateOf(false) }
-    var activeField      by remember { mutableStateOf<String?>(null) }
+    var tagText by remember { mutableStateOf(prefillVisualNumber) }
 
-    // True while the weight field is being auto-filled from the live scale.
-    // Flips to false when the user taps "Enter manually".
-    var useScaleWeight      by remember {
+    var weightText by remember {
+        mutableStateOf(
+            if (prefillWeight != null && prefillWeight > 0) {
+                prefillWeight.toInt().toString()
+            } else {
+                ""
+            }
+        )
+    }
+
+    var selectedSex by remember { mutableStateOf(prefillSex) }
+    var selectedAgeLabel by remember { mutableStateOf(dobToAgeLabel(prefillDob)) }
+    var calculatedDob by remember { mutableStateOf(prefillDob) }
+    var selectedPregnant by remember { mutableStateOf(prefillPregnant) }
+    var showCalendar by remember { mutableStateOf(false) }
+    var activeField by remember { mutableStateOf<String?>(null) }
+    var animalSearch by remember { mutableStateOf("") }
+
+    var useScaleWeight by remember {
         mutableStateOf(scaleConnected && activeWeight && liveScaleWeight != null && liveScaleWeight > 0)
     }
-    // Set to true when the user chooses to type manually — stops the scale from
-    // overriding their typed value with new readings.
-    var manuallyOverridden  by remember { mutableStateOf(false) }
 
-    val showAnimalLinking = scannedRfidTag.isNotBlank()
-    val normalizedScannedRfid = remember(scannedRfidTag) { normalizeRfidDigits(scannedRfidTag) }
+    var manuallyOverridden by remember { mutableStateOf(false) }
+
+    val normalizedScannedRfid = remember(scannedRfidTag) {
+        normalizeRfidDigits(scannedRfidTag)
+    }
+
     val autoLinked = remember(linkedAnimal, linkableAnimals, scannedRfidTag) {
         linkedAnimal ?: linkableAnimals.firstOrNull { animal ->
             val rfid = animal.rfidTag ?: return@firstOrNull false
             normalizeRfidDigits(rfid) == normalizedScannedRfid
         }
     }
-    var selectedAnimalUuid by remember(autoLinked?.id) { mutableStateOf(autoLinked?.id) }
-    LaunchedEffect(autoLinked?.id) {
-        if (selectedAnimalUuid == null) selectedAnimalUuid = autoLinked?.id
+
+    var selectedAnimalUuid by remember(autoLinked?.id) {
+        mutableStateOf(autoLinked?.id)
     }
-    LaunchedEffect(selectedAnimalUuid, linkableAnimals) {
-        val animal = linkableAnimals.firstOrNull { it.id == selectedAnimalUuid } ?: return@LaunchedEffect
-        if (tagText.isBlank() && !animal.visualTag.isNullOrBlank()) tagText = animal.visualTag!!
-        if (selectedSex == null && animal.sex != null) selectedSex = animal.sex
-        if (calculatedDob == null && !animal.dateOfBirth.isNullOrBlank()) {
-            calculatedDob = animal.dateOfBirth
-            selectedAgeLabel = dobToAgeLabel(animal.dateOfBirth)
-        }
+
+    val selectedAnimal = remember(selectedAnimalUuid, linkableAnimals) {
+        linkableAnimals.firstOrNull { it.id == selectedAnimalUuid }
     }
+
     val linkCandidates = remember(linkableAnimals, normalizedScannedRfid) {
         linkableAnimals
             .filter { animal ->
@@ -219,54 +221,106 @@ fun AddTagDialog(
             }
             .sortedBy { (it.visualTag ?: it.name ?: it.id).lowercase() }
     }
-    val selectedAnimal = remember(selectedAnimalUuid, linkableAnimals) {
-        linkableAnimals.firstOrNull { it.id == selectedAnimalUuid }
+
+    val scrollState = rememberScrollState()
+    val keyboardVisible = activeField != null
+    val isRescan = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
+
+    LaunchedEffect(Unit) {
+        activeField = when {
+            isRescan -> null
+            activeAddTag -> "tag"
+            activeWeight -> "weight"
+            else -> null
+        }
     }
 
-    // When a live reading arrives and the user hasn't manually overridden,
-    // automatically switch to scale mode (catches the case where the dialog
-    // opened before the first weight packet arrived from the scale).
+    LaunchedEffect(autoLinked?.id) {
+        if (selectedAnimalUuid == null) {
+            selectedAnimalUuid = autoLinked?.id
+        }
+    }
+
+    LaunchedEffect(selectedAnimalUuid, linkableAnimals) {
+        val animal = linkableAnimals.firstOrNull { it.id == selectedAnimalUuid }
+            ?: return@LaunchedEffect
+
+        if (!animal.visualTag.isNullOrBlank()) {
+            tagText = animal.visualTag!!
+        }
+
+        if (animal.sex != null) {
+            selectedSex = animal.sex
+        }
+
+        if (!animal.dateOfBirth.isNullOrBlank()) {
+            calculatedDob = animal.dateOfBirth
+            selectedAgeLabel = dobToAgeLabel(animal.dateOfBirth)
+        }
+    }
+
     LaunchedEffect(liveScaleWeight) {
-        if (scaleConnected && activeWeight && !manuallyOverridden &&
-            liveScaleWeight != null && liveScaleWeight > 0 && weightText.isEmpty()) {
+        if (
+            scaleConnected &&
+            activeWeight &&
+            !manuallyOverridden &&
+            liveScaleWeight != null &&
+            liveScaleWeight > 0 &&
+            weightText.isEmpty()
+        ) {
             useScaleWeight = true
         }
     }
 
-    val scrollState = rememberScrollState()
-    val isRescan    = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
-
-    // Auto-focus on first open: pick the keyboard for whichever function is active.
-    //  - Add Tag selected → focus the TAG field for new scans.
-    //  - Weight-only selected → focus WEIGHT, even when prefilled from local history.
-    //    The old value stays visible; the user can backspace/delete it before typing.
-    //  - Otherwise leave nothing focused (user can still tap any field).
-    LaunchedEffect(Unit) {
-        activeField = when {
-            isRescan     -> null                              // existing tag — don't auto-open any keyboard
-            activeAddTag -> "tag"                            // new tag + Add Tag mode → focus TAG
-            activeWeight -> "weight"                         // new tag + Weight mode → focus WEIGHT
-            else         -> null
+    LaunchedEffect(selectedSex) {
+        if (selectedSex == "F") {
+            kotlinx.coroutines.delay(200)
+            scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
-    LaunchedEffect(selectedSex) {
-        if (selectedSex == "F") { kotlinx.coroutines.delay(300); scrollState.animateScrollTo(scrollState.maxValue) }
-    }
+
     LaunchedEffect(calculatedDob) {
-        if (calculatedDob != null) { kotlinx.coroutines.delay(200); scrollState.animateScrollTo(scrollState.maxValue) }
+        if (calculatedDob != null) {
+            kotlinx.coroutines.delay(120)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
+
     LaunchedEffect(showCalendar) {
-        if (showCalendar) { kotlinx.coroutines.delay(300); scrollState.animateScrollTo(scrollState.maxValue) }
+        if (showCalendar) {
+            kotlinx.coroutines.delay(200)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    fun closeKeyboard() {
+        activeField = null
+        animalSearch = ""
     }
 
     fun save() {
-        activeField = null
+        closeKeyboard()
+
         val visualTag = tagText.trim().ifBlank { null }
         val weight = weightText.toDoubleOrNull()?.takeIf { it > 0.0 }
+
         if (onSaveWithLinkedAnimal != null) {
-            onSaveWithLinkedAnimal(visualTag, weight, selectedSex, calculatedDob, selectedPregnant, selectedAnimalUuid)
+            onSaveWithLinkedAnimal(
+                visualTag,
+                weight,
+                selectedSex,
+                calculatedDob,
+                selectedPregnant,
+                selectedAnimalUuid
+            )
         } else {
-            onSave(visualTag, weight, selectedSex, calculatedDob, selectedPregnant)
+            onSave(
+                visualTag,
+                weight,
+                selectedSex,
+                calculatedDob,
+                selectedPregnant
+            )
         }
     }
 
@@ -275,575 +329,957 @@ fun AddTagDialog(
             .fillMaxSize()
             .background(PageBg)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-
-            // ── Thin close row ────────────────────────────────────────────────
-            Row(
-                modifier          = Modifier
-                    .fillMaxWidth()
-                    .background(CardBg)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { activeField = null; onDismiss() }) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint               = LabelColor,
-                        modifier           = Modifier.size(20.dp)
-                    )
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            TopCloseBar(
+                onClose = {
+                    closeKeyboard()
+                    onDismiss()
                 }
-            }
-            HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 1.dp)
+            )
 
-            // ── Scrollable content ────────────────────────────────────────────
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(
+                        top = 14.dp,
+                        bottom = if (keyboardVisible) {
+                            ActionBarHeight + ApproxKeyboardHeight + 22.dp
+                        } else {
+                            ActionBarHeight + 22.dp
+                        }
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-
-                if (showAnimalLinking) {
-                    AnimalRfidLinkSection(
-                        scannedRfidTag      = scannedRfidTag,
-                        selectedAnimal      = selectedAnimal,
-                        linkCandidates      = linkCandidates,
-                        onSelectAnimal      = { selectedAnimalUuid = it },
-                        onUnlink            = { selectedAnimalUuid = null }
-                    )
-                }
-
-                // ── Tag + Weight ──────────────────────────────────────────────
-                Row(
-                    modifier              = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment     = Alignment.Top
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardBg,
+                    border = BorderStroke(1.dp, Color(0xFFE2E6EA)),
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    FlatInputField(
-                        value    = tagText,
-                        label    = "TAG",
-                        hint     = "e.g. ZA001",
-                        isActive = activeField == "tag",
-                        onClick  = { activeField = "tag" },
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        FlatInputField(
-                            value    = weightText,
-                            label    = "WEIGHT (kg)",
-                            hint     = "0",
-                            isActive = activeField == "weight",
-                            onClick  = { activeField = "weight" },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        // "Link Weight" button — only shown when scale is connected
-                        if (scaleConnected && activeWeight) {
-                            val hasReading = liveScaleWeight != null && liveScaleWeight > 0
-                            Button(
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            FlatInputField(
+                                value = tagText,
+                                label = "TAG",
+                                hint = "e.g. ZA001",
+                                isActive = activeField == "tag",
                                 onClick = {
-                                    if (hasReading) {
-                                        weightText         = liveScaleWeight!!.toInt().toString()
-                                        useScaleWeight     = true
-                                        manuallyOverridden = false
-                                        activeField        = null
-                                    }
+                                    activeField = "tag"
+                                    animalSearch = ""
+                                    showCalendar = false
                                 },
-                                enabled        = hasReading,
-                                shape          = RoundedCornerShape(8.dp),
-                                colors         = ButtonDefaults.buttonColors(
-                                    containerColor = GreenAccent,
-                                    disabledContainerColor = Color(0xFFB2DFDB)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier       = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp)
-                                    .height(34.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.MonitorWeight,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
+                                modifier = Modifier.weight(1f),
+                                height = 50.dp,
+                                cornerRadius = 12.dp
+                            )
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                FlatInputField(
+                                    value = weightText,
+                                    label = "WEIGHT",
+                                    hint = "kg",
+                                    isActive = activeField == "weight",
+                                    onClick = {
+                                        activeField = "weight"
+                                        animalSearch = ""
+                                        showCalendar = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    height = 50.dp,
+                                    cornerRadius = 12.dp
                                 )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    if (hasReading) "Link Weight" else "Waiting…",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+
+                                if (scaleConnected && activeWeight) {
+                                    val hasReading = liveScaleWeight != null && liveScaleWeight > 0
+
+                                    Button(
+                                        onClick = {
+                                            if (hasReading) {
+                                                weightText = liveScaleWeight!!.toInt().toString()
+                                                useScaleWeight = true
+                                                manuallyOverridden = false
+                                                activeField = null
+                                            }
+                                        },
+                                        enabled = hasReading,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = GreenAccent,
+                                            disabledContainerColor = Color(0xFFB2DFDB)
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp)
+                                            .height(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.MonitorWeight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+
+                                        Spacer(Modifier.width(5.dp))
+
+                                        Text(
+                                            text = if (hasReading) "Use scale" else "Waiting…",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                // ── Live weight display (when linked to scale) ─────────────────
-                if (scaleConnected && activeWeight && useScaleWeight) {
-                    ScaleWeightDisplay(
-                        liveWeight     = liveScaleWeight,
-                        onWeightChange = { value ->
-                            if (value != null && value > 0) weightText = value.toInt().toString()
-                        },
-                        onEnterManually = {
-                            useScaleWeight     = false
-                            manuallyOverridden = true
-                            activeField        = "weight"
-                        }
-                    )
-                }
+                        AnimalDropdownField(
+                            selectedAnimal = selectedAnimal,
+                            animals = linkCandidates,
+                            searchQuery = animalSearch,
+                            expanded = activeField == "animal",
+                            onOpen = {
+                                activeField = "animal"
+                                animalSearch = ""
+                                showCalendar = false
+                            },
+                            onSearchChange = { value ->
+                                animalSearch = value
+                            },
+                            onSelectAnimal = { uuid ->
+                                selectedAnimalUuid = uuid
+                                animalSearch = ""
+                                activeField = null
+                            },
+                            onClear = {
+                                selectedAnimalUuid = null
+                                animalSearch = ""
+                                activeField = null
+                            }
+                        )
 
-                // ── Sex ───────────────────────────────────────────────────────
-                SectionLabel("SEX")
-                Row(
-                    modifier              = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ToggleChip(
-                        label     = "♂  Male",
-                        selected  = selectedSex == "M",
-                        selColor  = TealPrimary,
-                        selBg     = TealSurface,
-                        modifier  = Modifier.weight(1f),
-                        onClick   = {
-                            selectedSex      = if (selectedSex == "M") null else "M"
-                            selectedPregnant = null
+                        if (scaleConnected && activeWeight && useScaleWeight) {
+                            ScaleWeightDisplay(
+                                liveWeight = liveScaleWeight,
+                                onWeightChange = { value ->
+                                    if (value != null && value > 0) {
+                                        weightText = value.toInt().toString()
+                                    }
+                                },
+                                onEnterManually = {
+                                    useScaleWeight = false
+                                    manuallyOverridden = true
+                                    activeField = "weight"
+                                }
+                            )
                         }
-                    )
-                    ToggleChip(
-                        label    = "♀  Female",
-                        selected = selectedSex == "F",
-                        selColor = PinkAccent,
-                        selBg    = PinkSurface,
-                        modifier = Modifier.weight(1f),
-                        onClick  = {
-                            selectedSex      = if (selectedSex == "F") null else "F"
-                            if (selectedSex != "F") selectedPregnant = null
-                        }
-                    )
-                }
 
-                // ── Pregnancy (female only) ───────────────────────────────────
-                AnimatedVisibility(
-                    visible = selectedSex == "F",
-                    enter   = expandVertically(tween(320)) + fadeIn(tween(380)),
-                    exit    = shrinkVertically(tween(220)) + fadeOut(tween(180))
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("PREGNANCY")
+                        SectionLabel("SEX")
+
                         Row(
-                            modifier              = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             ToggleChip(
-                                label    = "Pregnant",
-                                selected = selectedPregnant == true,
-                                selColor = GreenAccent,
-                                selBg    = GreenSurface,
+                                label = "♂  Male",
+                                selected = selectedSex == "M",
+                                selColor = TealPrimary,
+                                selBg = TealSurface,
                                 modifier = Modifier.weight(1f),
-                                onClick  = { selectedPregnant = if (selectedPregnant == true) null else true },
-                                leadingIcon = Icons.Default.CheckCircle
-                            )
-                            ToggleChip(
-                                label    = "Not Pregnant",
-                                selected = selectedPregnant == false,
-                                selColor = OrangeAccent,
-                                selBg    = OrangeSurface,
-                                modifier = Modifier.weight(1f),
-                                onClick  = { selectedPregnant = if (selectedPregnant == false) null else false },
-                                leadingIcon = Icons.Default.Cancel
-                            )
-                        }
-                    }
-                }
-
-                // ── Approx. Age ───────────────────────────────────────────────
-                SectionLabel("APPROX. AGE")
-                Row(
-                    modifier              = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    approxAgeOptions.forEach { option ->
-                        val sel = selectedAgeLabel == option.label
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) TealPrimary else MutedBg)
-                                .clickable {
-                                    if (sel) {
-                                        selectedAgeLabel = null
-                                        calculatedDob    = null
-                                    } else {
-                                        selectedAgeLabel = option.label
-                                        calculatedDob    = calculateDob(option)
-                                    }
-                                    showCalendar = false
+                                height = 46.dp,
+                                onClick = {
+                                    selectedSex = if (selectedSex == "M") null else "M"
+                                    selectedPregnant = null
                                 }
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                option.label,
-                                fontSize   = 14.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                color      = if (sel) Color.White else TextPrimary
+                            )
+
+                            ToggleChip(
+                                label = "♀  Female",
+                                selected = selectedSex == "F",
+                                selColor = PinkAccent,
+                                selBg = PinkSurface,
+                                modifier = Modifier.weight(1f),
+                                height = 46.dp,
+                                onClick = {
+                                    selectedSex = if (selectedSex == "F") null else "F"
+                                    if (selectedSex != "F") {
+                                        selectedPregnant = null
+                                    }
+                                }
                             )
                         }
-                    }
-                }
 
-                // ── DOB result + optional calendar ────────────────────────────
-                AnimatedVisibility(
-                    visible = calculatedDob != null,
-                    enter   = expandVertically(tween(320)) + fadeIn(tween(380)),
-                    exit    = shrinkVertically(tween(220)) + fadeOut(tween(180))
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // DOB row — tap to open/close calendar
+                        AnimatedVisibility(
+                            visible = selectedSex == "F",
+                            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
+                            exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SectionLabel("PREGNANCY")
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ToggleChip(
+                                        label = "Pregnant",
+                                        selected = selectedPregnant == true,
+                                        selColor = GreenAccent,
+                                        selBg = GreenSurface,
+                                        modifier = Modifier.weight(1f),
+                                        height = 44.dp,
+                                        onClick = {
+                                            selectedPregnant =
+                                                if (selectedPregnant == true) null else true
+                                        },
+                                        leadingIcon = Icons.Default.CheckCircle
+                                    )
+
+                                    ToggleChip(
+                                        label = "Not Pregnant",
+                                        selected = selectedPregnant == false,
+                                        selColor = OrangeAccent,
+                                        selBg = OrangeSurface,
+                                        modifier = Modifier.weight(1f),
+                                        height = 44.dp,
+                                        onClick = {
+                                            selectedPregnant =
+                                                if (selectedPregnant == false) null else false
+                                        },
+                                        leadingIcon = Icons.Default.Cancel
+                                    )
+                                }
+                            }
+                        }
+
+                        SectionLabel("APPROX. AGE")
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (showCalendar) TealSurface else CardBg)
-                                .border(
-                                    width = if (showCalendar) 2.dp else 1.dp,
-                                    color = if (showCalendar) TealPrimary else InputBorder,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .clickable { showCalendar = !showCalendar; activeField = null }
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalAlignment     = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column {
-                                Text(
-                                    "Est. Date of Birth",
-                                    fontSize = 11.sp,
-                                    color    = LabelColor
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    calculatedDob ?: "",
-                                    fontSize   = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color      = TealPrimary
-                                )
+                            approxAgeOptions.take(6).forEach { option ->
+                                val selected = selectedAgeLabel == option.label
+
+                                Box(
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .widthIn(min = 54.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(
+                                            if (selected) TealPrimary else Color(0xFFF7F8F9)
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) TealPrimary else Color(0xFFE0E4E8),
+                                            shape = RoundedCornerShape(11.dp)
+                                        )
+                                        .clickable {
+                                            activeField = null
+
+                                            if (selected) {
+                                                selectedAgeLabel = null
+                                                calculatedDob = null
+                                            } else {
+                                                selectedAgeLabel = option.label
+                                                calculatedDob = calculateDob(option)
+                                            }
+
+                                            showCalendar = false
+                                        }
+                                        .padding(horizontal = 13.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color.White else TextPrimary
+                                    )
+                                }
                             }
-                            Icon(
-                                imageVector        = if (showCalendar) Icons.Default.ExpandLess else Icons.Default.Edit,
-                                contentDescription = null,
-                                tint               = TealPrimary,
-                                modifier           = Modifier.size(18.dp)
-                            )
                         }
 
-                        // Inline calendar
                         AnimatedVisibility(
-                            visible = showCalendar,
-                            enter   = expandVertically(tween(320)) + fadeIn(tween(380)),
-                            exit    = shrinkVertically(tween(220)) + fadeOut(tween(180))
+                            visible = calculatedDob != null,
+                            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
+                            exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
                         ) {
-                            Surface(
-                                shape           = RoundedCornerShape(14.dp),
-                                color           = CardBg,
-                                shadowElevation = 3.dp,
-                                modifier        = Modifier.fillMaxWidth()
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                CustomCalendar(
-                                    initialDate    = calculatedDob,
-                                    onDateSelected = { date ->
-                                        calculatedDob    = date
-                                        selectedAgeLabel = dobToAgeLabel(date)
-                                        showCalendar     = false
-                                    },
-                                    onDismiss = { showCalendar = false }
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (showCalendar) TealSurface else CardBg)
+                                        .border(
+                                            width = if (showCalendar) 2.dp else 1.dp,
+                                            color = if (showCalendar) TealPrimary else InputBorder,
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            activeField = null
+                                            animalSearch = ""
+                                            showCalendar = !showCalendar
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Est. Date of Birth",
+                                            fontSize = 10.sp,
+                                            color = LabelColor
+                                        )
+
+                                        Spacer(Modifier.height(2.dp))
+
+                                        Text(
+                                            text = calculatedDob ?: "",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TealPrimary
+                                        )
+                                    }
+
+                                    Icon(
+                                        imageVector = if (showCalendar) Icons.Default.ExpandLess else Icons.Default.Edit,
+                                        contentDescription = null,
+                                        tint = TealPrimary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = showCalendar,
+                                    enter = expandVertically(tween(260)) + fadeIn(tween(260)),
+                                    exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = CardBg,
+                                        shadowElevation = 3.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        CustomCalendar(
+                                            initialDate = calculatedDob,
+                                            onDateSelected = { date ->
+                                                calculatedDob = date
+                                                selectedAgeLabel = dobToAgeLabel(date)
+                                                showCalendar = false
+                                            },
+                                            onDismiss = {
+                                                showCalendar = false
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
 
-            // ── Bottom bar ────────────────────────────────────────────────────
-            if (activeField == null) {
-                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 1.dp)
-                Row(
-                    modifier              = Modifier
-                        .fillMaxWidth()
-                        .background(CardBg)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment     = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick  = { onDismiss() },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        colors   = ButtonDefaults.textButtonColors(contentColor = LabelColor)
-                    ) {
-                        Text("Cancel", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Button(
-                        onClick  = { save() },
-                        modifier = Modifier.weight(2f).height(48.dp),
-                        shape    = RoundedCornerShape(12.dp),
-                        colors   = ButtonDefaults.buttonColors(containerColor = TealPrimary)
-                    ) {
-                        Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        BottomDock(
+            keyboardVisible = keyboardVisible,
+            activeField = activeField,
+            onKeyPress = { key ->
+                when (activeField) {
+                    "tag" -> tagText += key
+
+                    "animal" -> animalSearch += key
+
+                    "weight" -> {
+                        if (key == "." && weightText.contains(".")) {
+                            return@BottomDock
+                        }
+
+                        weightText += key
                     }
                 }
-            }
-
-            // ── Custom keyboard ───────────────────────────────────────────────
-            CustomKeyboard(
-                visible    = activeField != null,
-                mode       = if (activeField == "weight") KeyboardMode.NUMERIC else KeyboardMode.ALPHA,
-                onKeyPress = { key ->
-                    when (activeField) {
-                        "tag"    -> tagText += key
-                        "weight" -> {
-                            if (key == "." && weightText.contains(".")) return@CustomKeyboard
-                            weightText += key
+            },
+            onBackspace = {
+                when (activeField) {
+                    "tag" -> {
+                        if (tagText.isNotEmpty()) {
+                            tagText = tagText.dropLast(1)
                         }
                     }
-                },
-                onBackspace = {
-                    when (activeField) {
-                        "tag"    -> if (tagText.isNotEmpty())    tagText    = tagText.dropLast(1)
-                        "weight" -> if (weightText.isNotEmpty()) weightText = weightText.dropLast(1)
+
+                    "animal" -> {
+                        if (animalSearch.isNotEmpty()) {
+                            animalSearch = animalSearch.dropLast(1)
+                        }
                     }
-                },
-                onDone = {
-                    // Always close the keyboard on Done — never auto-jump between fields
-                    activeField = null
+
+                    "weight" -> {
+                        if (weightText.isNotEmpty()) {
+                            weightText = weightText.dropLast(1)
+                        }
+                    }
                 }
-            )
+            },
+            onKeyboardDone = {
+                closeKeyboard()
+            },
+            onCancel = {
+                closeKeyboard()
+                onDismiss()
+            },
+            onSave = {
+                save()
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+@Composable
+private fun TopCloseBar(
+    onClose: () -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CardBg)
+                .height(52.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close",
+                    tint = Color(0xFF777C82),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        HorizontalDivider(
+            color = Color(0xFFE8EBEE),
+            thickness = 1.dp
+        )
+    }
+}
+
+@Composable
+private fun BottomDock(
+    keyboardVisible: Boolean,
+    activeField: String?,
+    onKeyPress: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onKeyboardDone: () -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // The keyboard floats as an overlay in front of the Save/Cancel bar.
+    // The Save/Cancel bar is always at the same fixed position — it never moves.
+    Box(modifier = modifier.fillMaxWidth()) {
+
+        // ── Save / Cancel bar — always fixed at the bottom ───────────────────
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            HorizontalDivider(color = Color(0xFFE8EBEE), thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CardBg)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.weight(0.85f).height(52.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = LabelColor)
+                ) {
+                    Text("Cancel", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onSave,
+                    modifier = Modifier.weight(1.6f).height(52.dp),
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TealPrimary)
+                ) {
+                    Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // ── Keyboard — slides up and sits IN FRONT of the Save/Cancel bar ────
+        AnimatedVisibility(
+            visible = keyboardVisible,
+            enter = slideInVertically(
+                animationSpec = tween(200),
+                initialOffsetY = { it }
+            ) + fadeIn(tween(150)),
+            exit = slideOutVertically(
+                animationSpec = tween(180),
+                targetOffsetY = { it }
+            ) + fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Surface(
+                color = Color(0xFFECEFF1),
+                shadowElevation = 16.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CustomKeyboard(
+                    visible = true,
+                    mode = if (activeField == "weight") KeyboardMode.NUMERIC else KeyboardMode.ALPHA,
+                    onKeyPress = onKeyPress,
+                    onBackspace = onBackspace,
+                    onDone = onKeyboardDone
+                )
+            }
         }
     }
 }
 
-// ── RFID ↔ animal linking (farm cache) ────────────────────────────────────────
+// ── RFID ↔ animal linking ─────────────────────────────────────────────────────
 
 internal fun normalizeRfidDigits(tag: String): String =
     tag.filter { it.isDigit() }.ifBlank { tag.trim() }
 
 @Composable
-private fun AnimalRfidLinkSection(
-    scannedRfidTag: String,
+private fun AnimalDropdownField(
     selectedAnimal: AnimalRecord?,
-    linkCandidates: List<AnimalRecord>,
+    animals: List<AnimalRecord>,
+    searchQuery: String,
+    expanded: Boolean,
+    onOpen: () -> Unit,
+    onSearchChange: (String) -> Unit,
     onSelectAnimal: (String) -> Unit,
-    onUnlink: () -> Unit
+    onClear: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionLabel("RFID TAG")
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MutedBg,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                scannedRfidTag,
-                modifier   = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                fontSize   = 14.sp,
-                fontFamily = FontFamily.Monospace,
-                color      = TextPrimary
-            )
-        }
-
-        SectionLabel("LINK TO ANIMAL")
-        if (selectedAnimal != null) {
-            LinkedAnimalCard(
-                animal   = selectedAnimal,
-                onUnlink = onUnlink
-            )
+    val filtered = remember(animals, searchQuery) {
+        if (searchQuery.isBlank()) {
+            animals
         } else {
-            Text(
-                "No animal linked yet. Choose one below to attach this RFID.",
-                fontSize = 13.sp,
-                color    = LabelColor,
-                modifier = Modifier.padding(start = 2.dp)
-            )
-        }
+            animals.filter { animal ->
+                val label = animalLabel(animal)
 
-        if (linkCandidates.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                linkCandidates.take(12).forEach { animal ->
-                    val selected = selectedAnimal?.id == animal.id
-                    Surface(
-                        shape    = RoundedCornerShape(12.dp),
-                        color    = if (selected) TealSurface else CardBg,
-                        border   = BorderStroke(
-                            width = if (selected) 2.dp else 1.dp,
-                            color = if (selected) TealPrimary else InputBorder
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectAnimal(animal.id) }
-                    ) {
+                label.contains(searchQuery, ignoreCase = true) ||
+                    animal.name?.contains(searchQuery, ignoreCase = true) == true ||
+                    animal.visualTag?.contains(searchQuery, ignoreCase = true) == true ||
+                    animal.rfidTag?.contains(searchQuery, ignoreCase = true) == true
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        SectionLabel("LINK ANIMAL")
+
+        Spacer(Modifier.height(7.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (expanded) InputActiveBg else CardBg)
+                .border(
+                    width = if (expanded) 2.dp else 1.dp,
+                    color = if (expanded) TealPrimary else InputBorder,
+                    shape = RoundedCornerShape(13.dp)
+                )
+                .clickable { onOpen() }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = if (expanded) TealPrimary else LabelColor,
+                modifier = Modifier.size(18.dp)
+            )
+
+            Spacer(Modifier.width(10.dp))
+
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                when {
+                    expanded -> {
                         Row(
-                            modifier          = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.Pets,
-                                contentDescription = null,
-                                tint     = if (selected) TealPrimary else LabelColor,
-                                modifier = Modifier.size(22.dp)
+                            Text(
+                                text = searchQuery.ifBlank { "Search tag or animal name" },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (searchQuery.isBlank()) Color(0xFFB5BBC0) else TextPrimary
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    animalLabel(animal),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize   = 15.sp,
-                                    color      = TextPrimary
+
+                            Spacer(Modifier.width(3.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(18.dp)
+                                    .background(
+                                        TealPrimary,
+                                        RoundedCornerShape(1.dp)
+                                    )
+                            )
+                        }
+                    }
+
+                    selectedAnimal != null -> {
+                        Text(
+                            text = animalLabel(selectedAnimal),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1
+                        )
+
+                        val sub = animalSubLabel(selectedAnimal)
+
+                        if (sub.isNotBlank()) {
+                            Text(
+                                text = sub,
+                                fontSize = 10.sp,
+                                color = LabelColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Text(
+                            text = "Select animal to link",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF737982)
+                        )
+                    }
+                }
+            }
+
+            if (selectedAnimal != null && !expanded) {
+                TextButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = "Clear",
+                        fontSize = 12.sp,
+                        color = LabelColor
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = LabelColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(120))
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CardBg,
+                border = BorderStroke(1.dp, Color(0xFFE0E4E8)),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 7.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    when {
+                        animals.isEmpty() -> {
+                            DropdownEmptyMessage(
+                                text = "No animals available. Sync My Animals first."
+                            )
+                        }
+
+                        filtered.isEmpty() -> {
+                            DropdownEmptyMessage(
+                                text = "No match for \"$searchQuery\""
+                            )
+                        }
+
+                        else -> {
+                            filtered.take(12).forEachIndexed { index, animal ->
+                                AnimalDropdownRow(
+                                    animal = animal,
+                                    selected = selectedAnimal?.id == animal.id,
+                                    onClick = {
+                                        onSelectAnimal(animal.id)
+                                    }
                                 )
-                                val sub = buildList {
-                                    animal.species?.let { add(it) }
-                                    animal.sex?.let { add(if (it == "M") "Male" else if (it == "F") "Female" else it) }
-                                    if (animal.rfidTag.isNullOrBlank()) add("No RFID")
-                                }.joinToString(" · ")
-                                if (sub.isNotBlank()) {
-                                    Text(sub, fontSize = 12.sp, color = LabelColor)
+
+                                if (index < filtered.take(12).lastIndex) {
+                                    HorizontalDivider(
+                                        color = Color(0xFFF0F2F4),
+                                        thickness = 1.dp,
+                                        modifier = Modifier.padding(start = 48.dp)
+                                    )
                                 }
                             }
-                            if (selected) {
-                                Icon(
-                                    Icons.Default.Link,
-                                    contentDescription = "Linked",
-                                    tint     = TealPrimary,
-                                    modifier = Modifier.size(20.dp)
+
+                            if (filtered.size > 12) {
+                                HorizontalDivider(
+                                    color = Color(0xFFF0F2F4),
+                                    thickness = 1.dp
+                                )
+
+                                Text(
+                                    text = "Showing first 12 results. Keep typing to narrow search.",
+                                    fontSize = 11.sp,
+                                    color = LabelColor,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                 )
                             }
                         }
                     }
                 }
             }
-        } else if (selectedAnimal == null) {
+        }
+    }
+}
+
+@Composable
+private fun AnimalDropdownRow(
+    animal: AnimalRecord,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (selected) TealSurface else CardBg)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (selected) TealPrimary else Color(0xFFF1F3F4),
+            modifier = Modifier.size(28.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Pets,
+                    contentDescription = null,
+                    tint = if (selected) Color.White else LabelColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(
+            modifier = Modifier.weight(1f)
+        ) {
             Text(
-                "No unlinked animals on this farm. Sync animals from My Animals first.",
-                fontSize = 12.sp,
-                color    = LabelColor
+                text = animalLabel(animal),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) TealPrimary else TextPrimary,
+                maxLines = 1
+            )
+
+            val sub = animalSubLabel(animal)
+
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    fontSize = 11.sp,
+                    color = LabelColor,
+                    maxLines = 1
+                )
+            }
+        }
+
+        if (selected) {
+            Icon(
+                imageVector = Icons.Default.Link,
+                contentDescription = null,
+                tint = TealPrimary,
+                modifier = Modifier.size(17.dp)
             )
         }
     }
 }
 
 @Composable
-private fun LinkedAnimalCard(animal: AnimalRecord, onUnlink: () -> Unit) {
-    Surface(
-        shape  = RoundedCornerShape(12.dp),
-        color  = TealSurface,
-        border = BorderStroke(2.dp, TealPrimary),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier          = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Link, null, tint = TealPrimary, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    animalLabel(animal),
-                    fontWeight = FontWeight.Bold,
-                    fontSize   = 15.sp,
-                    color      = TealPrimary
-                )
-                val sub = listOfNotNull(
-                    animal.species,
-                    animal.rfidTag?.let { "RFID $it" }
-                ).joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(sub, fontSize = 12.sp, color = TextSecondary)
-                }
-            }
-            TextButton(onClick = onUnlink, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Icon(Icons.Default.LinkOff, null, modifier = Modifier.size(16.dp), tint = LabelColor)
-                Spacer(Modifier.width(4.dp))
-                Text("Unlink", fontSize = 12.sp, color = LabelColor)
-            }
-        }
-    }
-}
-
-private fun animalLabel(animal: AnimalRecord): String = when {
-    !animal.visualTag.isNullOrBlank() -> animal.visualTag!!
-    !animal.name.isNullOrBlank()      -> animal.name!!
-    else                              -> "Animal ${animal.animalId ?: animal.id.take(8)}"
-}
-
-// ── Tiny section label ────────────────────────────────────────────────────────
-
-@Composable
-private fun SectionLabel(text: String) {
+private fun DropdownEmptyMessage(
+    text: String
+) {
     Text(
-        text          = text,
-        fontSize      = 11.sp,
-        fontWeight    = FontWeight.Bold,
-        letterSpacing = 0.8.sp,
-        color         = LabelColor,
-        modifier      = Modifier.padding(start = 2.dp)
+        text = text,
+        fontSize = 13.sp,
+        color = LabelColor,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
     )
 }
 
-// ── Flat input field ──────────────────────────────────────────────────────────
+private fun animalSubLabel(animal: AnimalRecord): String = buildList {
+    if (!animal.visualTag.isNullOrBlank() && !animal.name.isNullOrBlank()) {
+        add("Tag: ${animal.visualTag}")
+    }
+
+    animal.species?.let { add(it) }
+
+    animal.sex?.let {
+        add(
+            when (it) {
+                "M" -> "Male"
+                "F" -> "Female"
+                else -> it
+            }
+        )
+    }
+
+    if (!animal.dateOfBirth.isNullOrBlank()) {
+        add("DOB: ${animal.dateOfBirth}")
+    }
+
+    if (animal.rfidTag.isNullOrBlank()) {
+        add("No RFID")
+    } else {
+        add("RFID linked")
+    }
+}.joinToString(" · ")
+
+private fun animalLabel(animal: AnimalRecord): String {
+    val externalTag = animal.visualTag?.takeIf { it.isNotBlank() }
+    val name = animal.name?.takeIf { it.isNotBlank() }
+
+    return when {
+        externalTag != null && name != null -> "$externalTag · $name"
+        externalTag != null -> externalTag
+        name != null -> name
+        else -> "Animal ${animal.animalId ?: animal.id.take(8)}"
+    }
+}
+
+// ── Labels ────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun SectionLabel(
+    text: String
+) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.8.sp,
+        color = LabelColor,
+        modifier = Modifier.padding(start = 2.dp)
+    )
+}
+
+// ── Inputs ────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun FlatInputField(
-    value    : String,
-    label    : String,
-    hint     : String,
-    isActive : Boolean,
-    onClick  : () -> Unit,
-    modifier : Modifier = Modifier
+    value: String,
+    label: String,
+    hint: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 50.dp,
+    cornerRadius: androidx.compose.ui.unit.Dp = 10.dp
 ) {
-    Column(modifier = modifier) {
+    Column(
+        modifier = modifier
+    ) {
         Text(
-            text          = label,
-            fontSize      = 11.sp,
-            fontWeight    = FontWeight.Bold,
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
-            color         = if (isActive) TealPrimary else LabelColor,
-            modifier      = Modifier.padding(bottom = 5.dp, start = 2.dp)
+            color = if (isActive) TealPrimary else LabelColor,
+            modifier = Modifier.padding(bottom = 5.dp, start = 2.dp)
         )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(height)
+                .clip(RoundedCornerShape(cornerRadius))
                 .background(if (isActive) InputActiveBg else CardBg)
                 .border(
                     width = if (isActive) 2.dp else 1.dp,
                     color = if (isActive) TealPrimary else InputBorder,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(cornerRadius)
                 )
                 .clickable { onClick() }
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (value.isEmpty()) {
-                    Text(hint, color = Color(0xFFCCCCCC), fontSize = 15.sp)
+                    Text(
+                        text = hint,
+                        color = Color(0xFFCCCCCC),
+                        fontSize = 15.sp
+                    )
                 } else {
                     Text(
-                        value,
-                        fontSize   = 17.sp,
+                        text = value,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Medium,
-                        color      = TextPrimary
+                        color = TextPrimary
                     )
                 }
+
                 if (isActive) {
-                    Spacer(Modifier.width(1.dp))
+                    Spacer(Modifier.width(2.dp))
+
                     Box(
-                        Modifier
+                        modifier = Modifier
                             .width(2.dp)
                             .height(20.dp)
-                            .background(TealPrimary, RoundedCornerShape(1.dp))
+                            .background(
+                                TealPrimary,
+                                RoundedCornerShape(1.dp)
+                            )
                     )
                 }
             }
@@ -851,44 +1287,52 @@ private fun FlatInputField(
     }
 }
 
-// ── Generic toggle chip (sex, pregnancy, age) ─────────────────────────────────
+// ── Chips ─────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun ToggleChip(
-    label       : String,
-    selected    : Boolean,
-    selColor    : Color,
-    selBg       : Color,
-    modifier    : Modifier = Modifier,
-    onClick     : () -> Unit,
-    leadingIcon : ImageVector? = null
+    label: String,
+    selected: Boolean,
+    selColor: Color,
+    selBg: Color,
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 50.dp,
+    onClick: () -> Unit,
+    leadingIcon: ImageVector? = null
 ) {
     Box(
         modifier = modifier
-            .height(50.dp)
+            .height(height)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) selBg else MutedBg)
+            .border(
+                width = 1.dp,
+                color = if (selected) selColor.copy(alpha = 0.35f) else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Row(
             horizontalArrangement = Arrangement.Center,
-            verticalAlignment     = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null) {
                 Icon(
-                    imageVector        = leadingIcon,
+                    imageVector = leadingIcon,
                     contentDescription = null,
-                    tint               = if (selected) selColor else LabelColor,
-                    modifier           = Modifier.size(16.dp)
+                    tint = if (selected) selColor else LabelColor,
+                    modifier = Modifier.size(16.dp)
                 )
+
                 Spacer(Modifier.width(6.dp))
             }
+
             Text(
-                text       = label,
-                fontSize   = 14.sp,
+                text = label,
+                fontSize = 14.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color      = if (selected) selColor else TextPrimary
+                color = if (selected) selColor else TextPrimary
             )
         }
     }
@@ -896,45 +1340,78 @@ private fun ToggleChip(
 
 // ── Approx. Age helpers ───────────────────────────────────────────────────────
 
-private data class AgeOption(val label: String, val weeks: Int = 0, val months: Int = 0, val years: Int = 0)
+private data class AgeOption(
+    val label: String,
+    val weeks: Int = 0,
+    val months: Int = 0,
+    val years: Int = 0
+)
 
 private val approxAgeOptions = listOf(
-    AgeOption("1w",  weeks = 1),
-    AgeOption("1m",  months = 1),
-    AgeOption("6m",  months = 6),
-    AgeOption("1y",  years = 1),
+    AgeOption("1w", weeks = 1),
+    AgeOption("1m", months = 1),
+    AgeOption("6m", months = 6),
+    AgeOption("1y", years = 1),
     AgeOption("18m", months = 18),
-    AgeOption("2y",  years = 2),
-    AgeOption("3y",  years = 3),
-    AgeOption("5y",  years = 5),
+    AgeOption("2y", years = 2),
+    AgeOption("3y", years = 3),
+    AgeOption("5y", years = 5),
     AgeOption("10y", years = 10)
 )
 
 private val dobFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
-private fun calculateDob(option: AgeOption): String {
+private fun calculateDob(
+    option: AgeOption
+): String {
     val cal = Calendar.getInstance()
-    if (option.years  > 0) cal.add(Calendar.YEAR,         -option.years)
-    if (option.months > 0) cal.add(Calendar.MONTH,        -option.months)
-    if (option.weeks  > 0) cal.add(Calendar.WEEK_OF_YEAR, -option.weeks)
+
+    if (option.years > 0) {
+        cal.add(Calendar.YEAR, -option.years)
+    }
+
+    if (option.months > 0) {
+        cal.add(Calendar.MONTH, -option.months)
+    }
+
+    if (option.weeks > 0) {
+        cal.add(Calendar.WEEK_OF_YEAR, -option.weeks)
+    }
+
     return dobFormat.format(cal.time)
 }
 
-private fun dobToAgeLabel(dob: String?): String? {
-    if (dob == null) return null
-    val parsed = try { dobFormat.parse(dob) } catch (_: Exception) { null }
-        ?: try { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).parse(dob) } catch (_: Exception) { null }
-        ?: return null
-    val diffDays = ((System.currentTimeMillis() - parsed.time) / (1000L * 60 * 60 * 24)).toInt()
+private fun dobToAgeLabel(
+    dob: String?
+): String? {
+    if (dob == null) {
+        return null
+    }
+
+    val parsed = try {
+        dobFormat.parse(dob)
+    } catch (_: Exception) {
+        null
+    } ?: try {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).parse(dob)
+    } catch (_: Exception) {
+        null
+    } ?: return null
+
+    val diffDays = (
+        (System.currentTimeMillis() - parsed.time) /
+            (1000L * 60 * 60 * 24)
+        ).toInt()
+
     return when {
-        diffDays < 14   -> "1w"
-        diffDays < 90   -> "1m"
-        diffDays < 270  -> "6m"
-        diffDays < 410  -> "1y"
-        diffDays < 630  -> "18m"
-        diffDays < 912  -> "2y"
+        diffDays < 14 -> "1w"
+        diffDays < 90 -> "1m"
+        diffDays < 270 -> "6m"
+        diffDays < 410 -> "1y"
+        diffDays < 630 -> "18m"
+        diffDays < 912 -> "2y"
         diffDays < 1278 -> "3y"
         diffDays < 2190 -> "5y"
-        else            -> "10y"
+        else -> "10y"
     }
 }

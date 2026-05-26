@@ -142,7 +142,7 @@ data class VaccineEntry(
 data class TagJsonData(
     @SerializedName("visual_tag_number") val visualTagNumber: String? = null,
     @SerializedName("sex")               val sex: String? = null,
-    @SerializedName("pregnant")          val pregnant: String? = null,
+    @SerializedName("pregnant")          val pregnant: Boolean? = null,
     @SerializedName("date_of_birth")     val dateOfBirth: String? = null,
     @SerializedName("measurements")      val measurements: List<MeasurementEntry>? = null,
     @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null,

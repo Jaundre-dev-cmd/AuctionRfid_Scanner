@@ -122,7 +122,7 @@ class ScanSyncManager(
                                 vet.buffalo.scanner.api.TagJsonData(
                                     visualTagNumber = visualTagNumber,
                                     sex             = when (tag.sex) { "M" -> "male"; "F" -> "female"; else -> tag.sex },
-                                    pregnant        = when (tag.isPregnant) { true -> "Yes"; false -> "No"; else -> null },
+                                    pregnant        = tag.isPregnant,
                                     dateOfBirth     = tag.dob,
                                     measurements    = measurements,
                                     vaccines        = vaccines,
