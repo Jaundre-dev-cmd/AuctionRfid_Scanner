@@ -148,7 +148,8 @@ data class TagJsonData(
     @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null,
     @SerializedName("person_id")         val personId: Long? = null,
     @SerializedName("bunr_id")           val bunrId: Long? = null,
-    @SerializedName("mark")              val mark: String? = null
+    @SerializedName("mark")              val mark: String? = null,
+    @SerializedName("notes")             val notes: String? = null
 )
 
 /**

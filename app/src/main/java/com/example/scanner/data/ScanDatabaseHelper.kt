@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 24
+private const val DB_VERSION = 25
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -122,6 +122,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 dob TEXT,
                 is_pregnant INTEGER,
                 mark_number INTEGER NOT NULL DEFAULT 1,
+                notes TEXT,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -536,6 +537,13 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
         }
+        if (oldVersion < 25) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN notes TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
     }
 
     /**
@@ -605,6 +613,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
                 if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
                 put("mark_number", markNumber)
+                if (scan.notes != null) put("notes", scan.notes) else putNull("notes")
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
@@ -681,6 +690,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
                 if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
                 if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
+                if (scan.notes != null) put("notes", scan.notes) else putNull("notes")
                 put("sync_status", scan.syncStatus.name)
             },
             "id = ?",
@@ -771,7 +781,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob, is_pregnant
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob, is_pregnant, notes
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
@@ -789,6 +799,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val sexIdx     = cursor.getColumnIndex("sex")
             val dobIdx     = cursor.getColumnIndex("dob")
             val pregIdx    = cursor.getColumnIndex("is_pregnant")
+            val notesIdx   = cursor.getColumnIndex("notes")
             while (cursor.moveToNext()) {
                 val lat    = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
                 val lng    = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
@@ -800,6 +811,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 val sex    = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx)
                 val dob    = if (dobIdx < 0 || cursor.isNull(dobIdx)) null else cursor.getString(dobIdx)
                 val preg   = if (pregIdx < 0 || cursor.isNull(pregIdx)) null else cursor.getInt(pregIdx) == 1
+                val notes  = if (notesIdx < 0 || cursor.isNull(notesIdx)) null else cursor.getString(notesIdx)
                 result.add(
                     ScannedTag(
                         id = cursor.getString(idIdx),
@@ -812,7 +824,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                         syncStatus = status,
                         sex = sex,
                         dob = dob,
-                        isPregnant = preg
+                        isPregnant = preg,
+                        notes = notes
                     )
                 )
             }
@@ -883,7 +896,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             SELECT
                 c.id, c.tag_id, c.timestamp, c.latitude, c.longitude,
                 c.weight, c.visual_tag_number, c.sync_status,
-                c.sex, c.dob, c.is_pregnant,
+                c.sex, c.dob, c.is_pregnant, c.notes,
                 c.vaccine_name AS scan_vaccine,
                 c.mark_number,
                 s.created_at  AS sess_created,
@@ -906,6 +919,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val sexIdx         = cursor.getColumnIndex("sex")
             val dobIdx         = cursor.getColumnIndex("dob")
             val pregIdx        = cursor.getColumnIndex("is_pregnant")
+            val notesIdx       = cursor.getColumnIndex("notes")
             val markNumIdx     = cursor.getColumnIndex("mark_number")
             val sessDateIdx    = cursor.getColumnIndexOrThrow("sess_created")
             val scanVaccIdx    = cursor.getColumnIndex("scan_vaccine")
@@ -918,6 +932,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 val sex    = if (sexIdx < 0      || cursor.isNull(sexIdx))           null else cursor.getString(sexIdx)
                 val dob    = if (dobIdx < 0      || cursor.isNull(dobIdx))           null else cursor.getString(dobIdx)
                 val preg   = if (pregIdx < 0     || cursor.isNull(pregIdx))          null else cursor.getInt(pregIdx) == 1
+                val notes  = if (notesIdx < 0    || cursor.isNull(notesIdx))         null else cursor.getString(notesIdx)
                 val markN  = if (markNumIdx < 0  || cursor.isNull(markNumIdx))       1 else cursor.getInt(markNumIdx)
                 val vacc   = when {
                     scanVaccIdx >= 0 && !cursor.isNull(scanVaccIdx) -> cursor.getString(scanVaccIdx)
@@ -941,6 +956,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                             sex             = sex,
                             dob             = dob,
                             isPregnant      = preg,
+                            notes           = notes,
                             markNumber      = markN,
                             markName        = markNames[markN] ?: "Group $markN"
                         ),

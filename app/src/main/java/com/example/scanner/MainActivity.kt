@@ -1074,10 +1074,11 @@ class MainActivity : ComponentActivity() {
                             prefillSex      = tagToEdit.sex,
                             prefillDob      = tagToEdit.dob,
                             prefillPregnant = tagToEdit.isPregnant,
+                            prefillNotes    = tagToEdit.notes,
                             activeWeight    = true,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
-                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes ->
                                 // Stamp a new timestamp so the buffer table entry reflects
                                 // when the data was updated, not when it was first scanned.
                                 val editedAt = System.currentTimeMillis()
@@ -1090,6 +1091,7 @@ class MainActivity : ComponentActivity() {
                                         sex = sex,
                                         dob = dob,
                                         isPregnant = isPregnant,
+                                        notes = notes,
                                         syncStatus = SyncStatus.PENDING
                                     )
                                     scannedTags[idx] = t
@@ -1101,6 +1103,7 @@ class MainActivity : ComponentActivity() {
                                     sex = sex,
                                     dob = dob,
                                     isPregnant = isPregnant,
+                                    notes = notes,
                                     syncStatus = SyncStatus.PENDING
                                 )
                                 if (::scanDb.isInitialized) {
@@ -1125,6 +1128,7 @@ class MainActivity : ComponentActivity() {
                             prefillSex          = pendingAddTag.sex,
                             prefillDob          = pendingAddTag.dob,
                             prefillPregnant     = pendingAddTag.isPregnant,
+                            prefillNotes        = pendingAddTag.notes,
                             scannedRfidTag  = pendingAddTag.tagId,
                             linkableAnimals = sessionFarmAnimals,
                             activeAddTag    = AppSection.ADD_TAG in activeFunctions,
@@ -1132,13 +1136,13 @@ class MainActivity : ComponentActivity() {
                             activeDob       = AppSection.DOB in activeFunctions,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
-                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes ->
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
+                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant, notes = notes)
                                     scannedTags[idx] = t
                                     t
-                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
+                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant, notes = notes)
                                 scanSyncManager.syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
                             },
@@ -1157,7 +1161,7 @@ class MainActivity : ComponentActivity() {
                             activeDob       = AppSection.DOB in activeFunctions,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
-                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()
                                 val groupsOn = AppSection.GROUPS in activeFunctions
@@ -1171,6 +1175,7 @@ class MainActivity : ComponentActivity() {
                                     sex = sex,
                                     dob = dob,
                                     isPregnant = isPregnant,
+                                    notes = notes,
                                     markNumber = if (groupsOn) currentMarkNumber.value else 1,
                                     markName = if (groupsOn) currentMarkName.value else null,
                                     vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null

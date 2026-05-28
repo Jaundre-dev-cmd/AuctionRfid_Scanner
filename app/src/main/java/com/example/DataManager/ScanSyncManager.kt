@@ -114,7 +114,8 @@ class ScanSyncManager(
 
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || groupsActive.value) {
+                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || groupsActive.value
+                        || tag.notes != null) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
@@ -128,7 +129,8 @@ class ScanSyncManager(
                                     vaccines        = vaccines,
                                     personId        = sessionPersonId,
                                     bunrId          = sessionBunrId,
-                                    mark            = tagMark
+                                    mark            = tagMark,
+                                    notes           = tag.notes
                                 )
                             )
                     } else null

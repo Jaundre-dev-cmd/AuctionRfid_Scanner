@@ -68,6 +68,7 @@ private val COL_PREG    = 72.dp
 private val COL_LAT     = 108.dp
 private val COL_LNG     = 108.dp
 private val COL_DATE    = 110.dp
+private val COL_NOTES   = 130.dp
 
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -306,6 +307,7 @@ private fun ScannedHeader(hScroll: ScrollState) {
         HCell("Latitude",  COL_LAT)
         HCell("Longit.",   COL_LNG)
         HCell("Date/Time", COL_DATE)
+        HCell("Notes",     COL_NOTES)
     }
 }
 
@@ -381,6 +383,11 @@ private fun ScannedRow(
         DCell(tag.latitude?.let  { "%.6f".format(it) } ?: "—", COL_LAT, mono = true, size = 11.sp)
         DCell(tag.longitude?.let { "%.6f".format(it) } ?: "—", COL_LNG, mono = true, size = 11.sp)
         DCell(formatDateTime(tag.timestamp), COL_DATE, size = 11.sp)
+        DCell(
+            tag.notes ?: "—", COL_NOTES,
+            color = if (tag.notes != null) ScanTextDark else ScanTextMuted,
+            size = 11.sp
+        )
     }
 }
 
@@ -522,7 +529,7 @@ fun exportScannedAnimalsCsv(context: Context, allScans: List<ScanTableRow>): Str
 
         val csvContent = buildString {
             // Header row
-            appendLine("Row,Sync Status,Visual Tag #,RFID Tag,Vaccine,Sex,Age/DOB,Pregnant,Latitude,Longitude,Date Scanned,Session Date")
+            appendLine("Row,Sync Status,Visual Tag #,RFID Tag,Vaccine,Sex,Age/DOB,Pregnant,Latitude,Longitude,Date Scanned,Session Date,Notes")
             // Data rows
             allScans.forEachIndexed { idx, row ->
                 val tag = row.scan
@@ -537,7 +544,8 @@ fun exportScannedAnimalsCsv(context: Context, allScans: List<ScanTableRow>): Str
                 val lng = tag.longitude?.let { "%.6f".format(it) } ?: ""
                 val dateScan = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(tag.timestamp))
                 val dateSess = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(row.sessionDate))
-                appendLine("${idx + 1},$syncStatus,$visualTag,$rfidTag,$vaccine,$sex,$dob,$pregnant,$lat,$lng,$dateScan,$dateSess")
+                val notes = csvEscape(tag.notes ?: "")
+                appendLine("${idx + 1},$syncStatus,$visualTag,$rfidTag,$vaccine,$sex,$dob,$pregnant,$lat,$lng,$dateScan,$dateSess,$notes")
             }
         }
 

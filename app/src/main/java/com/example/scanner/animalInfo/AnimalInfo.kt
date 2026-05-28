@@ -70,7 +70,7 @@ private val InputActiveBg = Color(0xFFF0F8F8)
 private val MutedBg       = Color(0xFFF2F2F2)
 
 private val ActionBarHeight = 74.dp
-private val ApproxKeyboardHeight = 250.dp
+private val ApproxKeyboardHeight = 200.dp
 
 @Composable
 fun ScaleWeightDisplay(
@@ -143,6 +143,7 @@ fun AddTagDialog(
     prefillSex: String? = null,
     prefillDob: String? = null,
     prefillPregnant: Boolean? = null,
+    prefillNotes: String? = null,
     scannedRfidTag: String = "",
     linkedAnimal: AnimalRecord? = null,
     linkableAnimals: List<AnimalRecord> = emptyList(),
@@ -156,7 +157,8 @@ fun AddTagDialog(
         weight: Double?,
         sex: String?,
         dob: String?,
-        isPregnant: Boolean?
+        isPregnant: Boolean?,
+        notes: String?
     ) -> Unit,
     onSaveWithLinkedAnimal: ((
         visualTagNumber: String?,
@@ -164,7 +166,8 @@ fun AddTagDialog(
         sex: String?,
         dob: String?,
         isPregnant: Boolean?,
-        linkedAnimalUuid: String?
+        linkedAnimalUuid: String?,
+        notes: String?
     ) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -187,6 +190,7 @@ fun AddTagDialog(
     var showCalendar by remember { mutableStateOf(false) }
     var activeField by remember { mutableStateOf<String?>(null) }
     var animalSearch by remember { mutableStateOf("") }
+    var notesText by remember { mutableStateOf(prefillNotes ?: "") }
 
     var useScaleWeight by remember {
         mutableStateOf(scaleConnected && activeWeight && liveScaleWeight != null && liveScaleWeight > 0)
@@ -293,6 +297,19 @@ fun AddTagDialog(
         }
     }
 
+    LaunchedEffect(activeField) {
+        when (activeField) {
+            "notes" -> {
+                kotlinx.coroutines.delay(150)
+                scrollState.animateScrollTo(scrollState.maxValue)
+            }
+            "animal" -> {
+                kotlinx.coroutines.delay(150)
+                scrollState.animateScrollTo(scrollState.value + 350)
+            }
+        }
+    }
+
     fun closeKeyboard() {
         activeField = null
         animalSearch = ""
@@ -303,6 +320,7 @@ fun AddTagDialog(
 
         val visualTag = tagText.trim().ifBlank { null }
         val weight = weightText.toDoubleOrNull()?.takeIf { it > 0.0 }
+        val notes = notesText.trim().ifBlank { null }
 
         if (onSaveWithLinkedAnimal != null) {
             onSaveWithLinkedAnimal(
@@ -311,7 +329,8 @@ fun AddTagDialog(
                 selectedSex,
                 calculatedDob,
                 selectedPregnant,
-                selectedAnimalUuid
+                selectedAnimalUuid,
+                notes
             )
         } else {
             onSave(
@@ -319,7 +338,8 @@ fun AddTagDialog(
                 weight,
                 selectedSex,
                 calculatedDob,
-                selectedPregnant
+                selectedPregnant,
+                notes
             )
         }
     }
@@ -347,7 +367,7 @@ fun AddTagDialog(
                     .padding(
                         top = 14.dp,
                         bottom = if (keyboardVisible) {
-                            ActionBarHeight + ApproxKeyboardHeight + 22.dp
+                            ApproxKeyboardHeight + 8.dp
                         } else {
                             ActionBarHeight + 22.dp
                         }
@@ -692,6 +712,18 @@ fun AddTagDialog(
                                 }
                             }
                         }
+
+                        SectionLabel("NOTES")
+
+                        NotesInputField(
+                            value = notesText,
+                            isActive = activeField == "notes",
+                            onClick = {
+                                activeField = "notes"
+                                animalSearch = ""
+                                showCalendar = false
+                            }
+                        )
                     }
                 }
             }
@@ -713,6 +745,8 @@ fun AddTagDialog(
 
                         weightText += key
                     }
+
+                    "notes" -> notesText += key
                 }
             },
             onBackspace = {
@@ -732,6 +766,12 @@ fun AddTagDialog(
                     "weight" -> {
                         if (weightText.isNotEmpty()) {
                             weightText = weightText.dropLast(1)
+                        }
+                    }
+
+                    "notes" -> {
+                        if (notesText.isNotEmpty()) {
+                            notesText = notesText.dropLast(1)
                         }
                     }
                 }
@@ -1280,6 +1320,56 @@ private fun FlatInputField(
                                 TealPrimary,
                                 RoundedCornerShape(1.dp)
                             )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesInputField(
+    value: String,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 80.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isActive) InputActiveBg else CardBg)
+            .border(
+                width = if (isActive) 2.dp else 1.dp,
+                color = if (isActive) TealPrimary else InputBorder,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        contentAlignment = Alignment.TopStart
+    ) {
+        if (value.isEmpty() && !isActive) {
+            Text(
+                text = "Add notes…",
+                color = Color(0xFFCCCCCC),
+                fontSize = 15.sp
+            )
+        } else {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = value,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isActive) {
+                    Spacer(Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(18.dp)
+                            .background(TealPrimary, RoundedCornerShape(1.dp))
                     )
                 }
             }

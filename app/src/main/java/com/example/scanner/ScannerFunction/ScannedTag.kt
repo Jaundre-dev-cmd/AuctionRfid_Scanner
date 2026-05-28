@@ -26,5 +26,7 @@ data class ScannedTag(
     /** The display name of the mark at time of scan. */
     val markName: String? = null,
     /** The vaccine/medicine name active at scan time — null if Vaccinate was not selected. */
-    val vaccineName: String? = null
+    val vaccineName: String? = null,
+    /** Free-form notes entered by the operator at scan time. */
+    val notes: String? = null
 )
