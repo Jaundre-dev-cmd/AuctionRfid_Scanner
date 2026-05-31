@@ -27,6 +27,18 @@ data class ScannedTag(
     val markName: String? = null,
     /** The vaccine/medicine name active at scan time — null if Vaccinate was not selected. */
     val vaccineName: String? = null,
+    /** Dosage in ml. */
+    val dosage: Double? = null,
+    /** Unit for dosage (e.g. "ml", "l"). */
+    val dosageUnit: String? = "ml",
+    /** Person ID of the person who administered the vaccine. */
+    val administeredByPersonId: Long? = null,
+    /** Display label of the person who administered the vaccine. */
+    val administeredBy: String? = null,
+    /** Person ID of the person who signed off on the administration. */
+    val signedByPersonId: Long? = null,
+    /** Display label of the person who signed off on the administration. */
+    val signedBy: String? = null,
     /** Free-form notes entered by the operator at scan time. */
     val notes: String? = null
 )

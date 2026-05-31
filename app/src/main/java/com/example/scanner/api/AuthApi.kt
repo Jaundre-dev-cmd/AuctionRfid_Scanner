@@ -118,14 +118,17 @@ data class MeasurementEntry(
 
 /** A single vaccine/medicine entry inside the scan's json data. */
 data class VaccineEntry(
-    @SerializedName("medicine_id")               val medicineId: Long,
-    @SerializedName("medicine_name")             val medicineName: String,
-    @SerializedName("medicine_package_uuid_b64") val medicinePackageUuidB64: String,
-    @SerializedName("administered_by_person_id") val administeredByPersonId: Long?,
-    @SerializedName("amount")                    val amount: Double? = null,
-    @SerializedName("amount_unit")               val amountUnit: String? = null,
-    @SerializedName("is_single_dose")            val isSingleDose: Boolean = true,
-    @SerializedName("date_of_dose")              val dateOfDose: String
+    @SerializedName("medicine_id")                  val medicineId: Long,
+    @SerializedName("medicine_name")                val medicineName: String,
+    @SerializedName("medicine_package_uuid_b64")    val medicinePackageUuidB64: String,
+    @SerializedName("is_single_dose")               val isSingleDose: Boolean = true,
+    @SerializedName("date_of_dose")                 val dateOfDose: String,
+    @SerializedName("amount")                       val amount: Double? = null,
+    @SerializedName("amount_unit")                  val amountUnit: String? = null,
+    @SerializedName("administered_by_person_id")    val administeredByPersonId: Long? = null,
+    @SerializedName("administered_by_person_label") val administeredByPersonLabel: String? = null,
+    @SerializedName("signed_by_person_id")          val signedByPersonId: Long? = null,
+    @SerializedName("signed_by_person_label")       val signedByPersonLabel: String? = null
 )
 
 /**

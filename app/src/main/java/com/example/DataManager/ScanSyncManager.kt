@@ -95,13 +95,19 @@ class ScanSyncManager(
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
                     activeMedicines.takeIf { it.isNotEmpty() }?.map { medicine ->
                         vet.buffalo.scanner.api.VaccineEntry(
-                            medicineId             = medicine.id,
-                            medicineName           = medicine.name,
-                            medicinePackageUuidB64 = android.util.Base64.encodeToString(
+                            medicineId                = medicine.id,
+                            medicineName              = medicine.name,
+                            medicinePackageUuidB64    = android.util.Base64.encodeToString(
                                 medicine.id.toString().toByteArray(), android.util.Base64.NO_WRAP
                             ),
-                            administeredByPersonId = userId,
-                            dateOfDose             = scannedAtStr
+                            isSingleDose              = true,
+                            dateOfDose                = scannedAtStr,
+                            amount                    = tag.dosage,
+                            amountUnit                = tag.dosageUnit ?: "ml",
+                            administeredByPersonId    = tag.administeredByPersonId,
+                            administeredByPersonLabel = tag.administeredBy,
+                            signedByPersonId          = tag.signedByPersonId,
+                            signedByPersonLabel       = tag.signedBy
                         )
                     }
 

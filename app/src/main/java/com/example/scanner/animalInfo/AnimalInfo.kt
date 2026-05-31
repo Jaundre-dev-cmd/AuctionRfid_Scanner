@@ -261,6 +261,10 @@ fun AddTagDialog(
             calculatedDob = animal.dateOfBirth
             selectedAgeLabel = dobToAgeLabel(animal.dateOfBirth)
         }
+
+        if (!animal.notes.isNullOrBlank()) {
+            notesText = animal.notes
+        }
     }
 
     LaunchedEffect(liveScaleWeight) {
@@ -305,7 +309,7 @@ fun AddTagDialog(
             }
             "animal" -> {
                 kotlinx.coroutines.delay(150)
-                scrollState.animateScrollTo(scrollState.value + 350)
+                scrollState.animateScrollTo(scrollState.maxValue)
             }
         }
     }

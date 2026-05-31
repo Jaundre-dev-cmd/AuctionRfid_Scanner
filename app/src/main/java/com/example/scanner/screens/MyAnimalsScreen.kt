@@ -746,16 +746,17 @@ private fun readAnimalArray(reader: JsonReader, out: MutableList<AnimalRecord>) 
 }
 
 private fun readAnimalEntry(reader: JsonReader): AnimalRecord? {
-    var uuid: String?       = null
-    var animalId: Long?     = null
-    var rfidTag: String?    = null
-    var visualTag: String?  = null
-    var name: String?       = null
-    var species: String?    = null
-    var sex: String?        = null
-    var dob: String?        = null
-    var farmId: String?     = null
+    var uuid: String?            = null
+    var animalId: Long?          = null
+    var rfidTag: String?         = null
+    var visualTag: String?       = null
+    var name: String?            = null
+    var species: String?         = null
+    var sex: String?             = null
+    var dob: String?             = null
+    var farmId: String?          = null
     var isolationStatus: String? = null
+    var animalNotes: String?     = null
 
     reader.beginObject()
     while (reader.hasNext()) {
@@ -767,6 +768,7 @@ private fun readAnimalEntry(reader: JsonReader): AnimalRecord? {
             "date_of_birth"    -> dob             = animalReadString(reader)
             "farm_id"          -> farmId          = animalReadLong(reader)?.toString()
             "isolation_status" -> isolationStatus = animalReadString(reader)
+            "notes"            -> animalNotes     = animalReadString(reader)
             "species"          -> species         = readSpeciesName(reader)
             "animal_tags"      -> rfidTag         = readFirstTagId(reader)
             "external_tags"    -> visualTag       = readFirstExternalTag(reader)
@@ -788,7 +790,8 @@ private fun readAnimalEntry(reader: JsonReader): AnimalRecord? {
         dateOfBirth = dob,
         farmId      = farmId,
         status      = mapIsolationStatus(isolationStatus),
-        lastUpdated = System.currentTimeMillis()
+        lastUpdated = System.currentTimeMillis(),
+        notes       = animalNotes
     )
 }
 

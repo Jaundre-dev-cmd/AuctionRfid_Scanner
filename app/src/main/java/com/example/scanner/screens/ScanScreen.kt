@@ -99,17 +99,17 @@ fun ScanScreen(
     onDeleteTag: (String) -> Unit = {},
     onEditTag: (ScannedTag) -> Unit = {},
     locationState: State<Location?>,
-    manualLocationState: State<Pair<Double, Double>?>,
     showMarkBar: Boolean = false,
     currentMarkNumber: Int = 1,
     currentMarkName: String = "Group 1",
     onPreviousMark: () -> Unit = {},
     onNextMark: () -> Unit = {},
     onRenameMark: (String) -> Unit = {},
-    onSetManualLocation: (lat: Double, lng: Double) -> Unit,
-    onClearManualLocation: () -> Unit,
     scannerReady: Boolean,
     selectedVaccine: String = "",
+    selectedDosage: Double = 1.0,
+    administeredBy: String = "",
+    signedBy: String = "",
     activeModes: List<String> = emptyList(),
     countTotal: Int? = null,
     countScanned: Int = 0,
@@ -122,11 +122,9 @@ fun ScanScreen(
 ) {
     val listState = rememberLazyListState()
     val gpsLocation = locationState.value
-    val manual = manualLocationState.value
-    val hasLocation = gpsLocation != null || manual != null
+    val hasLocation = gpsLocation != null
     val isCountMode = countTotal != null
     val context = LocalContext.current
-    var showManualLocationDialog by remember { mutableStateOf(false) }
     var showRenameMarkDialog by remember { mutableStateOf(false) }
     var renameMarkInput by remember(currentMarkName) { mutableStateOf(currentMarkName) }
 
@@ -151,7 +149,12 @@ fun ScanScreen(
         if (!isCountMode && (selectedVaccine.isNotBlank() || activeModes.isNotEmpty())) {
             var showExpanded by remember { mutableStateOf(false) }
             val allChips = buildList {
-                if (selectedVaccine.isNotBlank()) add(Pair(selectedVaccine, true))
+                if (selectedVaccine.isNotBlank()) {
+                    add(Pair(selectedVaccine, true))
+                    if (selectedDosage > 0) add(Pair("${selectedDosage}ml", false))
+                    if (administeredBy.isNotBlank()) add(Pair("By: $administeredBy", false))
+                    if (signedBy.isNotBlank()) add(Pair("Signed: $signedBy", false))
+                }
                 activeModes.forEach { mode -> add(Pair(mode, false)) }
             }
 
@@ -268,44 +271,6 @@ fun ScanScreen(
             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
         }
 
-        if (!hasLocation) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                TextButton(onClick = { showManualLocationDialog = true }) {
-                    Text("Set location manually", fontSize = 12.sp, color = Primary)
-                }
-            }
-        } else if (manual != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                TextButton(
-                    onClick = onClearManualLocation,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text("Clear manual location", fontSize = 11.sp, color = Primary)
-                }
-            }
-        }
-        if (showManualLocationDialog) {
-            ManualLocationDialog(
-                initialLat = manual?.first,
-                initialLng = manual?.second,
-                onDismiss = { showManualLocationDialog = false },
-                onConfirm = { lat, lng ->
-                    onSetManualLocation(lat, lng)
-                    showManualLocationDialog = false
-                }
-            )
-        }
 
         if (countTotal != null) {
             CountSummaryCard(
@@ -1022,57 +987,3 @@ fun DuplicateTagDialog(
     )
 }
 
-@Composable
-private fun ManualLocationDialog(
-    initialLat: Double?,
-    initialLng: Double?,
-    onDismiss: () -> Unit,
-    onConfirm: (lat: Double, lng: Double) -> Unit
-) {
-    var latText by remember(initialLat) { mutableStateOf(initialLat?.toString() ?: "") }
-    var lngText by remember(initialLng) { mutableStateOf(initialLng?.toString() ?: "") }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Set location manually") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Enter coordinates when GPS is unavailable.", fontSize = 13.sp, color = TextSecondary)
-                OutlinedTextField(
-                    value = latText,
-                    onValueChange = { value -> latText = value; error = null },
-                    label = { Text("Latitude") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = lngText,
-                    onValueChange = { value -> lngText = value; error = null },
-                    label = { Text("Longitude") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = Color(0xFFC62828), fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val lat = latText.trim().toDoubleOrNull()
-                    val lng = lngText.trim().toDoubleOrNull()
-                    when {
-                        lat == null || lng == null -> error = "Enter valid numbers"
-                        lat < -90 || lat > 90 -> error = "Latitude must be -90 to 90"
-                        lng < -180 || lng > 180 -> error = "Longitude must be -180 to 180"
-                        else -> onConfirm(lat, lng)
-                    }
-                }
-            ) { Text("Save", color = Primary) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
-        }
-    )
-}

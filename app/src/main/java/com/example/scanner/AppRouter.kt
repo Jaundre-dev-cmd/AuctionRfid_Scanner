@@ -22,6 +22,7 @@ enum class AppSection(val title: String) {
     ADD_TAG("Add Tag"),
     DOB("DOB"),
     GROUPS("Groups"),
+    ADMINISTERED_BY("Info"),
     REMOTE_SCANNER("BLE Scanner"),
     SETTINGS("Settings"),
     WEIGHT_SCALE("Link Scale");
@@ -45,6 +46,7 @@ fun navigateBack(
     }
     return when (current) {
         AppSection.VACCINE_SELECTION -> AppSection.MEDICINE_TYPE_SELECTION to addingFunctionToSession
+        AppSection.ADMINISTERED_BY   -> AppSection.VACCINE_SELECTION to addingFunctionToSession
         AppSection.WEIGHT_SCALE      -> AppSection.SETTINGS to addingFunctionToSession
         else -> AppSection.HOME to addingFunctionToSession
     }

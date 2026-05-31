@@ -72,6 +72,7 @@ import vet.buffalo.scanner.screens.MyScansScreen
 import vet.buffalo.scanner.screens.MyAnimalsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
+import vet.buffalo.scanner.screens.AdministeredByScreen
 import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
 import vet.buffalo.scanner.screens.QrAuthScreen
 import vet.buffalo.scanner.screens.SettingsScreen
@@ -132,8 +133,6 @@ class MainActivity : ComponentActivity() {
 
     /** Live location from built-in GPS (LocationManager); used when scanning. */
     val latestLocation = mutableStateOf<Location?>(null)
-    /** Manual fallback when GPS never delivers a fix. Pair(lat, lng). Persisted. */
-    val manualLocation = mutableStateOf<Pair<Double, Double>?>(null)
     private lateinit var locationHelper: LocationHelper
     /** Remember active section so location can restart after resume when needed. */
     private var currentSectionForLocation: AppSection = AppSection.HOME
@@ -189,6 +188,12 @@ class MainActivity : ComponentActivity() {
     /** True only when the Vaccinate function is active in the current scanning session. */
     private val vaccinateActive = mutableStateOf(false)
     private val selectedVaccine = mutableStateOf("")
+    private val selectedDosage = mutableStateOf(1.0)
+    private val selectedDosageUnit = mutableStateOf("ml")
+    private val administeredBy = mutableStateOf("")
+    private val administeredByPersonId = mutableStateOf<Long?>(null)
+    private val signedBy = mutableStateOf("")
+    private val signedByPersonId = mutableStateOf<Long?>(null)
     private val selectedMedicines = mutableStateOf<List<vet.buffalo.scanner.api.Medicine>>(emptyList())
     /** The currently selected medicine type (set on the type-selection screen). */
     private val selectedMedicineTypeId   = mutableStateOf<Long>(0L)
@@ -259,8 +264,7 @@ class MainActivity : ComponentActivity() {
             window.decorView.requestLayout()
         }
 
-        locationHelper = LocationHelper(this, latestLocation, manualLocation, mainHandler)
-        locationHelper.loadManualLocationFromPrefs()
+        locationHelper = LocationHelper(this, latestLocation, mainHandler)
         blePeripheral = BleTagPeripheralController(this)
         // Start GPS warming up on app startup (before user enters Scan screen)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
@@ -658,7 +662,7 @@ class MainActivity : ComponentActivity() {
                                             ) {
                                                 TopBarStatusPill(
                                                     label = "GPS",
-                                                    isActive = latestLocation.value != null || manualLocation.value != null
+                                                    isActive = latestLocation.value != null
                                                 )
                                                 TopBarStatusPill(
                                                     label = "SIG",
@@ -864,11 +868,32 @@ class MainActivity : ComponentActivity() {
                                     onNext = { medicines ->
                                         selectedMedicines.value = medicines
                                         selectedVaccine.value = medicines.joinToString(", ") { it.name }
+                                        selectedSection = AppSection.ADMINISTERED_BY
+                                    }
+                                )
+                                AppSection.ADMINISTERED_BY -> AdministeredByScreen(
+                                    medicineName = selectedVaccine.value,
+                                    initialDosage = selectedDosage.value,
+                                    initialDosageUnit = selectedDosageUnit.value,
+                                    initialAdministeredBy = administeredBy.value,
+                                    initialAdministeredByPersonId = administeredByPersonId.value,
+                                    initialSignedBy = signedBy.value,
+                                    initialSignedByPersonId = signedByPersonId.value,
+                                    onNext = { dosage, unit, adminId, admin, signedId, signed ->
+                                        selectedDosage.value = dosage
+                                        selectedDosageUnit.value = unit
+                                        administeredByPersonId.value = adminId
+                                        administeredBy.value = admin
+                                        signedByPersonId.value = signedId
+                                        signedBy.value = signed
                                         selectedSection = AppSection.VACCINATION
                                     }
                                 )
                                 AppSection.VACCINATION -> ScanScreen(
                                     selectedVaccine = if (AppSection.VACCINATION in activeFunctions) selectedVaccine.value else "",
+                                    selectedDosage = selectedDosage.value,
+                                    administeredBy = administeredBy.value,
+                                    signedBy = signedBy.value,
                                     activeModes = activeFunctions
                                         .filter { it != AppSection.VACCINATION }
                                         .mapNotNull { section ->
@@ -900,15 +925,6 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onEditTag = { tag -> editingTag = tag },
                                     locationState = latestLocation,
-                                    manualLocationState = manualLocation,
-                                    onSetManualLocation = { lat, lng ->
-                                        manualLocation.value = Pair(lat, lng)
-                                        locationHelper.saveManualLocationToPrefs()
-                                    },
-                                    onClearManualLocation = {
-                                        manualLocation.value = null
-                                        locationHelper.saveManualLocationToPrefs()
-                                    },
                                     scannerReady = isScannerArmedAndReady(
                                         status = serialStatusState.value,
                                         isArmed = continuousScanState.value
@@ -1154,8 +1170,8 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (showManualAddDialog) {
-                        val curLat = latestLocation.value?.latitude ?: manualLocation.value?.first
-                        val curLng = latestLocation.value?.longitude ?: manualLocation.value?.second
+                        val curLat = latestLocation.value?.latitude
+                        val curLng = latestLocation.value?.longitude
                         AddTagDialog(
                             activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
                             activeDob       = AppSection.DOB in activeFunctions,
@@ -1178,7 +1194,13 @@ class MainActivity : ComponentActivity() {
                                     notes = notes,
                                     markNumber = if (groupsOn) currentMarkNumber.value else 1,
                                     markName = if (groupsOn) currentMarkName.value else null,
-                                    vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
+                                    vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null,
+                                    dosage = if (vaccinateActive.value) selectedDosage.value else null,
+                                    dosageUnit = if (vaccinateActive.value) selectedDosageUnit.value else null,
+                                    administeredBy = if (vaccinateActive.value) administeredBy.value.ifBlank { null } else null,
+                                    administeredByPersonId = if (vaccinateActive.value) administeredByPersonId.value else null,
+                                    signedBy = if (vaccinateActive.value) signedBy.value.ifBlank { null } else null,
+                                    signedByPersonId = if (vaccinateActive.value) signedByPersonId.value else null
                                 )
                                 scannedTags.add(0, newTag)
                                 scanSyncManager.syncTagImmediately(newTag)
@@ -1655,13 +1677,6 @@ class MainActivity : ComponentActivity() {
                         Log.d(TAG_LOCATION, "addTag: using live location from background updates")
                     }
                 }
-                if (lat == null && lng == null) {
-                    manualLocation.value?.let { (mlat, mlng) ->
-                        lat = mlat
-                        lng = mlng
-                        Log.d(TAG_LOCATION, "addTag: using manual location lat=$lat lng=$lng")
-                    }
-                }
             }
         }
         if (!hasPermission) {
@@ -1673,6 +1688,13 @@ class MainActivity : ComponentActivity() {
         // below and updates this row when it finishes.
         val groupsOn = groupsActive.value
         val tagVaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
+        val tagDosage = if (vaccinateActive.value) selectedDosage.value else null
+        val tagDosageUnit = if (vaccinateActive.value) selectedDosageUnit.value else null
+        val tagAdminBy = if (vaccinateActive.value) administeredBy.value.ifBlank { null } else null
+        val tagAdminByPersonId = if (vaccinateActive.value) administeredByPersonId.value else null
+        val tagSignedBy = if (vaccinateActive.value) signedBy.value.ifBlank { null } else null
+        val tagSignedByPersonId = if (vaccinateActive.value) signedByPersonId.value else null
+
         val placeholderTag = ScannedTag(
             id = id,
             tagId = t,
@@ -1680,7 +1702,13 @@ class MainActivity : ComponentActivity() {
             longitude = lng,
             markNumber = if (groupsOn) currentMarkNumber.value else 1,
             markName = if (groupsOn) currentMarkName.value else null,
-            vaccineName = tagVaccineName
+            vaccineName = tagVaccineName,
+            dosage = tagDosage,
+            dosageUnit = tagDosageUnit,
+            administeredBy = tagAdminBy,
+            administeredByPersonId = tagAdminByPersonId,
+            signedBy = tagSignedBy,
+            signedByPersonId = tagSignedByPersonId
         )
         scannedTags.add(0, placeholderTag)
         vibrateOnScan()
@@ -1703,7 +1731,13 @@ class MainActivity : ComponentActivity() {
                         longitude = lng,
                         markNumber = if (groupsOn) currentMarkNumber.value else 1,
                         markName = if (groupsOn) currentMarkName.value else null,
-                        vaccineName = tagVaccineName
+                        vaccineName = tagVaccineName,
+                        dosage = tagDosage,
+                        dosageUnit = tagDosageUnit,
+                        administeredBy = tagAdminBy,
+                        administeredByPersonId = tagAdminByPersonId,
+                        signedBy = tagSignedBy,
+                        signedByPersonId = tagSignedByPersonId
                     ) ?: vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
                         context = this@MainActivity,
                         scanDb = scanDb,
@@ -1713,7 +1747,13 @@ class MainActivity : ComponentActivity() {
                         longitude = lng,
                         markNumber = if (groupsOn) currentMarkNumber.value else 1,
                         markName = if (groupsOn) currentMarkName.value else null,
-                        vaccineName = tagVaccineName
+                        vaccineName = tagVaccineName,
+                        dosage = tagDosage,
+                        dosageUnit = tagDosageUnit,
+                        administeredBy = tagAdminBy,
+                        administeredByPersonId = tagAdminByPersonId,
+                        signedBy = tagSignedBy,
+                        signedByPersonId = tagSignedByPersonId
                     )
                 }
                 val idx = scannedTags.indexOfFirst { it.id == id }
