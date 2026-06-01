@@ -3,6 +3,7 @@ package vet.buffalo.scanner.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -411,32 +412,58 @@ fun AdministeredByScreen(
                 }
             }
 
-            // ── Navigation button ────────────────────────────────────────────
+            // ── Navigation buttons ──────────────────────────────────────────
             if (activeField == AdminField.NONE) {
-                Button(
-                    onClick = {
-                        if (isLastPage) {
-                            // All pages done — collect dosages and fire onNext
-                            val dosages = dosageTexts.map { it.toDoubleOrNull() ?: 0.0 }
-                            onNext(dosages, dosageUnit, administeredByPersonId, administeredBy, signedByPersonId, signedBy)
-                        } else {
-                            // Advance to next medicine
-                            currentPage++
-                            coroutineScope.launch { scrollState.animateScrollTo(0) }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = if (isLastPage) "Continue to Scanning" else "Next →",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
+                    if (currentPage > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                currentPage--
+                                coroutineScope.launch { scrollState.animateScrollTo(0) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Primary),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Primary)
+                        ) {
+                            Text(
+                                text = "← Back",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (isLastPage) {
+                                // All pages done — collect dosages and fire onNext
+                                val dosages = dosageTexts.map { it.toDoubleOrNull() ?: 0.0 }
+                                onNext(dosages, dosageUnit, administeredByPersonId, administeredBy, signedByPersonId, signedBy)
+                            } else {
+                                // Advance to next medicine
+                                currentPage++
+                                coroutineScope.launch { scrollState.animateScrollTo(0) }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(if (currentPage > 0) 1.5f else 1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                    ) {
+                        Text(
+                            text = if (isLastPage) "Continue" else "Next →",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
                 }
             }
 
