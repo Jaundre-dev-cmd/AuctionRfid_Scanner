@@ -70,7 +70,7 @@ private val InputActiveBg = Color(0xFFF0F8F8)
 private val MutedBg       = Color(0xFFF2F2F2)
 
 private val ActionBarHeight = 74.dp
-private val ApproxKeyboardHeight = 200.dp
+private val ApproxKeyboardHeight = 300.dp
 
 @Composable
 fun ScaleWeightDisplay(
@@ -158,7 +158,8 @@ fun AddTagDialog(
         sex: String?,
         dob: String?,
         isPregnant: Boolean?,
-        notes: String?
+        notes: String?,
+        animalUuid: String?
     ) -> Unit,
     onSaveWithLinkedAnimal: ((
         visualTagNumber: String?,
@@ -307,9 +308,18 @@ fun AddTagDialog(
                 kotlinx.coroutines.delay(150)
                 scrollState.animateScrollTo(scrollState.maxValue)
             }
+
             "animal" -> {
-                kotlinx.coroutines.delay(150)
-                scrollState.animateScrollTo(scrollState.maxValue)
+                /*
+                 * Do NOT scroll to maxValue here.
+                 *
+                 * The link-animal field is near the top of the form. Scrolling to the
+                 * bottom pushes the active search box down behind the custom keyboard,
+                 * which makes the typed text difficult to see. Keeping the scroll near
+                 * the top keeps the search input and dropdown visible above the keyboard.
+                 */
+                kotlinx.coroutines.delay(120)
+                scrollState.animateScrollTo(0)
             }
         }
     }
@@ -343,7 +353,8 @@ fun AddTagDialog(
                 selectedSex,
                 calculatedDob,
                 selectedPregnant,
-                notes
+                notes,
+                selectedAnimalUuid
             )
         }
     }
@@ -1065,7 +1076,10 @@ private fun AnimalDropdownField(
                     .padding(top = 7.dp)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
                     when {
                         animals.isEmpty() -> {

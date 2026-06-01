@@ -40,5 +40,7 @@ data class ScannedTag(
     /** Display label of the person who signed off on the administration. */
     val signedBy: String? = null,
     /** Free-form notes entered by the operator at scan time. */
-    val notes: String? = null
+    val notes: String? = null,
+    /** Server-side animal UUID if this tag is linked to an existing animal record. */
+    val animalUuid: String? = null
 )

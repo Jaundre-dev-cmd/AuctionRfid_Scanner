@@ -31,6 +31,7 @@ class ScanSyncManager(
     private val vaccinateActive: MutableState<Boolean>,
     private val selectedVaccine: MutableState<String>,
     private val selectedMedicines: MutableState<List<vet.buffalo.scanner.api.Medicine>>,
+    private val selectedMedicineDosages: MutableState<List<Double>>,
     private val selectedPersonId: MutableState<Long?>,
     private val selectedBunrId: MutableState<Long?>,
     private val groupsActive: MutableState<Boolean>,
@@ -92,8 +93,9 @@ class ScanSyncManager(
                     android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
                 }
 
+                val medicineDosages = selectedMedicineDosages.value
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
-                    activeMedicines.takeIf { it.isNotEmpty() }?.map { medicine ->
+                    activeMedicines.takeIf { it.isNotEmpty() }?.mapIndexed { index, medicine ->
                         vet.buffalo.scanner.api.VaccineEntry(
                             medicineId                = medicine.id,
                             medicineName              = medicine.name,
@@ -102,7 +104,7 @@ class ScanSyncManager(
                             ),
                             isSingleDose              = true,
                             dateOfDose                = scannedAtStr,
-                            amount                    = tag.dosage,
+                            amount                    = medicineDosages.getOrNull(index) ?: tag.dosage,
                             amountUnit                = tag.dosageUnit ?: "ml",
                             administeredByPersonId    = tag.administeredByPersonId,
                             administeredByPersonLabel = tag.administeredBy,
@@ -127,6 +129,7 @@ class ScanSyncManager(
                             .create()
                             .toJson(
                                 vet.buffalo.scanner.api.TagJsonData(
+                                    animalUuid      = tag.animalUuid,
                                     visualTagNumber = visualTagNumber,
                                     sex             = when (tag.sex) { "M" -> "male"; "F" -> "female"; else -> tag.sex },
                                     pregnant        = tag.isPregnant,

@@ -57,6 +57,7 @@ object TagHistoryManager {
             sex = animal.sex,
             dob = animal.dateOfBirth,
             notes = animal.notes,
+            animalUuid = animal.id,
             markNumber = markNumber,
             markName = markName,
             vaccineName = vaccineName,

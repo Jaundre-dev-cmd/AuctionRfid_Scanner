@@ -143,6 +143,7 @@ data class VaccineEntry(
  * the decoded `json` column still receive the same IDs as Postman/tests (top-level + inner string).
  */
 data class TagJsonData(
+    @SerializedName("animal_uuid")       val animalUuid: String? = null,
     @SerializedName("visual_tag_number") val visualTagNumber: String? = null,
     @SerializedName("sex")               val sex: String? = null,
     @SerializedName("pregnant")          val pregnant: Boolean? = null,

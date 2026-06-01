@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -29,9 +28,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vet.buffalo.scanner.animalInfo.CustomKeyboard
 import vet.buffalo.scanner.animalInfo.KeyboardMode
+import vet.buffalo.scanner.api.Medicine
 import vet.buffalo.scanner.ui.theme.Primary
 import vet.buffalo.scanner.ui.theme.TextPrimary
 import vet.buffalo.scanner.ui.theme.TextSecondary
@@ -40,22 +41,43 @@ private enum class AdminField { DOSAGE, ADMINISTERED_BY, SIGNED_BY, NONE }
 
 @Composable
 fun AdministeredByScreen(
-    medicineName: String = "",
+    medicines: List<Medicine> = emptyList(),
+    initialDosages: List<Double> = emptyList(),
     initialDosage: Double = 0.0,
-    initialDosageUnit: String = "ml",
     initialAdministeredBy: String = "",
     initialAdministeredByPersonId: Long? = null,
     initialSignedBy: String = "",
     initialSignedByPersonId: Long? = null,
-    onNext: (dosage: Double, unit: String, adminId: Long?, adminLabel: String, signedId: Long?, signedLabel: String) -> Unit
+    onEditMedicine: () -> Unit = {},
+    onNext: (dosages: List<Double>, unit: String, adminId: Long?, adminLabel: String, signedId: Long?, signedLabel: String) -> Unit
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
+    val coroutineScope = rememberCoroutineScope()
 
+    // Pager state
+    var currentPage by remember { mutableStateOf(0) }
+    val totalPages = medicines.size.coerceAtLeast(1)
+    val isLastPage = currentPage == totalPages - 1
+
+    // Per-medicine dosage texts — pre-fill from initialDosages or initialDosage (first only)
+    val dosageTexts = remember {
+        mutableStateListOf<String>().apply {
+            repeat(totalPages) { i ->
+                val prefill = initialDosages.getOrNull(i)
+                    ?: if (i == 0 && initialDosage > 0) initialDosage else null
+                add(prefill?.let {
+                    if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()
+                } ?: "")
+            }
+        }
+    }
+
+    val dosageUnit = "ml"
+
+    // Shared person fields
     var activeField by remember { mutableStateOf(AdminField.NONE) }
-    var dosageText by remember { mutableStateOf(if (initialDosage > 0) initialDosage.toString() else "") }
-    var dosageUnit by remember { mutableStateOf(initialDosageUnit) }
     var administeredBy by remember { mutableStateOf(initialAdministeredBy) }
     var administeredByPersonId by remember { mutableStateOf(initialAdministeredByPersonId) }
     var signedBy by remember { mutableStateOf(initialSignedBy) }
@@ -67,7 +89,7 @@ fun AdministeredByScreen(
 
     val scrollState = rememberScrollState()
 
-    // Load from cache first, then refresh from API
+    // Load persons from cache then refresh from API
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val cached = scanDb.getCachedPersons()
@@ -117,6 +139,8 @@ fun AdministeredByScreen(
         }
     }
 
+    val currentMedicineName = medicines.getOrNull(currentPage)?.name ?: ""
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -128,13 +152,13 @@ fun AdministeredByScreen(
         ) {
 
             // ── Medicine header ──────────────────────────────────────────────
-            if (medicineName.isNotBlank()) {
+            if (currentMedicineName.isNotBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(Primary.copy(alpha = 0.08f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -145,13 +169,40 @@ fun AdministeredByScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = medicineName,
+                        text = currentMedicineName,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Primary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    // Page indicator badge — only shown when there are multiple medicines
+                    if (totalPages > 1) {
+                        Surface(
+                            color = Primary,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "${currentPage + 1} of $totalPages",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onEditMedicine() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = "Change vaccine",
+                            tint = Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -175,7 +226,6 @@ fun AdministeredByScreen(
                             color = TextSecondary,
                             letterSpacing = 0.5.sp
                         )
-                        
                         Row(
                             modifier = Modifier.clickable { singleDose = !singleDose },
                             verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +248,7 @@ fun AdministeredByScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Amount field with unit selector
+                    // Amount input with fixed ml label
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -219,45 +269,22 @@ fun AdministeredByScreen(
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            if (dosageText.isEmpty()) {
+                            val currentDosageText = dosageTexts.getOrElse(currentPage) { "" }
+                            if (currentDosageText.isEmpty()) {
                                 Text("0.0", color = Color(0xFFBBBBBB), fontSize = 15.sp)
                             } else {
-                                Text(dosageText, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Text(currentDosageText, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             }
                             if (activeField == AdminField.DOSAGE) {
                                 Box(modifier = Modifier.align(Alignment.CenterEnd).width(2.dp).height(18.dp).background(Primary))
                             }
                         }
-                        
-                        // Unit selector (ml / l)
-                        Row(
-                            modifier = Modifier
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFF0F0F0))
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf("ml", "l").forEach { unit ->
-                                val isSelected = dosageUnit == unit
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .width(40.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (isSelected) Primary else Color.Transparent)
-                                        .clickable { dosageUnit = unit },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = unit,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else TextSecondary
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = "ml",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextSecondary
+                        )
                     }
                 }
             }
@@ -278,21 +305,27 @@ fun AdministeredByScreen(
                         letterSpacing = 0.5.sp
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp)) // Reduced spacing
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                    // Administered By field
+                    // Administered By
                     Text(
                         text = "ADMINISTERED BY",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
-                    Spacer(modifier = Modifier.height(2.dp)) // Reduced spacing
+                    Spacer(modifier = Modifier.height(2.dp))
                     CompactPersonSearchField(
                         value = administeredBy,
                         hint = "Search name or ID",
                         isActive = activeField == AdminField.ADMINISTERED_BY,
-                        onClick = { activeField = AdminField.ADMINISTERED_BY }
+                        onClick = {
+                            if (activeField != AdminField.ADMINISTERED_BY) {
+                                administeredBy = ""
+                                administeredByPersonId = null
+                            }
+                            activeField = AdminField.ADMINISTERED_BY
+                        }
                     )
 
                     AnimatedVisibility(
@@ -319,9 +352,9 @@ fun AdministeredByScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp)) // Reduced spacing
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    // Signed By field
+                    // Signed By
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -338,12 +371,18 @@ fun AdministeredByScreen(
                             color = TextSecondary
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp)) // Reduced spacing
+                    Spacer(modifier = Modifier.height(2.dp))
                     CompactPersonSearchField(
                         value = signedBy,
                         hint = "Search name or ID",
                         isActive = activeField == AdminField.SIGNED_BY,
-                        onClick = { activeField = AdminField.SIGNED_BY }
+                        onClick = {
+                            if (activeField != AdminField.SIGNED_BY) {
+                                signedBy = ""
+                                signedByPersonId = null
+                            }
+                            activeField = AdminField.SIGNED_BY
+                        }
                     )
 
                     AnimatedVisibility(
@@ -372,12 +411,19 @@ fun AdministeredByScreen(
                 }
             }
 
-            // ── Continue button ──────────────────────────────────────────────
+            // ── Navigation button ────────────────────────────────────────────
             if (activeField == AdminField.NONE) {
                 Button(
                     onClick = {
-                        val dosage = dosageText.toDoubleOrNull() ?: 0.0
-                        onNext(dosage, dosageUnit, administeredByPersonId, administeredBy, signedByPersonId, signedBy)
+                        if (isLastPage) {
+                            // All pages done — collect dosages and fire onNext
+                            val dosages = dosageTexts.map { it.toDoubleOrNull() ?: 0.0 }
+                            onNext(dosages, dosageUnit, administeredByPersonId, administeredBy, signedByPersonId, signedBy)
+                        } else {
+                            // Advance to next medicine
+                            currentPage++
+                            coroutineScope.launch { scrollState.animateScrollTo(0) }
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -386,7 +432,7 @@ fun AdministeredByScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = Primary)
                 ) {
                     Text(
-                        text = "Continue to Scanning",
+                        text = if (isLastPage) "Continue to Scanning" else "Next →",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -404,8 +450,11 @@ fun AdministeredByScreen(
             onKeyPress = { char ->
                 when (activeField) {
                     AdminField.DOSAGE -> {
-                        if (char == "." && dosageText.contains(".")) return@CustomKeyboard
-                        dosageText += char
+                        val current = dosageTexts.getOrElse(currentPage) { "" }
+                        if (char == "." && current.contains(".")) return@CustomKeyboard
+                        if (currentPage < dosageTexts.size) {
+                            dosageTexts[currentPage] = current + char
+                        }
                     }
                     AdminField.ADMINISTERED_BY -> administeredBy += char
                     AdminField.SIGNED_BY -> signedBy += char
@@ -414,7 +463,11 @@ fun AdministeredByScreen(
             },
             onBackspace = {
                 when (activeField) {
-                    AdminField.DOSAGE -> if (dosageText.isNotEmpty()) dosageText = dosageText.dropLast(1)
+                    AdminField.DOSAGE -> {
+                        if (currentPage < dosageTexts.size && dosageTexts[currentPage].isNotEmpty()) {
+                            dosageTexts[currentPage] = dosageTexts[currentPage].dropLast(1)
+                        }
+                    }
                     AdminField.ADMINISTERED_BY -> if (administeredBy.isNotEmpty()) administeredBy = administeredBy.dropLast(1)
                     AdminField.SIGNED_BY -> if (signedBy.isNotEmpty()) signedBy = signedBy.dropLast(1)
                     else -> {}
