@@ -118,12 +118,14 @@ class ScanSyncManager(
                 val sessionBunrId = selectedBunrId.value
                 val tagMark: String? = if (groupsActive.value) {
                     tag.markName?.ifBlank { null } ?: "Group ${tag.markNumber}"
-                } else null
+                } else {
+                    tag.markName // Use pre-filled group from animal data if any
+                }
 
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || groupsActive.value
-                        || tag.notes != null) {
+                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || tagMark != null
+                        || tag.notes != null || tag.animalUuid != null) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()

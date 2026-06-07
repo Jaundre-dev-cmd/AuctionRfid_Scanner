@@ -154,6 +154,14 @@ fun ScanScreen(
             var showExpanded by remember { mutableStateOf(false) }
             var vaccineDetailsExpanded by remember { mutableStateOf(false) }
 
+            // Collapse the panel automatically whenever a new tag is scanned
+            LaunchedEffect(lastScanEvent) {
+                if (lastScanEvent != 0L) {
+                    showExpanded = false
+                    vaccineDetailsExpanded = false
+                }
+            }
+
             // Helper to format a Double neatly (drops ".0" when it's a whole number)
             fun fmtDosage(v: Double): String =
                 if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
@@ -200,7 +208,13 @@ fun ScanScreen(
 
                             // ── Vaccine entry (collapsible sub-card) ─────────────
                             if (selectedVaccine.isNotBlank()) {
-                                // Vaccine header row — tap to expand details
+                                val vaccineNames = selectedVaccine
+                                    .split(", ")
+                                    .filter { it.isNotBlank() }
+                                val vaccineCount = vaccineNames.size
+                                val vaccineCountLabel = if (vaccineCount == 1) "1 vaccine" else "$vaccineCount vaccines"
+
+                                // Vaccine header row — tap to expand the list
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -217,22 +231,20 @@ fun ScanScreen(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = selectedVaccine,
+                                            text = "Vaccines",
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = TextPrimary,
-                                            maxLines = 1,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            color = TextPrimary
                                         )
                                         Text(
-                                            text = "Vaccine · ${fmtDosage(selectedDosage)} $selectedDosageUnit",
+                                            text = vaccineCountLabel,
                                             fontSize = 11.sp,
                                             color = Primary
                                         )
                                     }
                                     Icon(
                                         Icons.Default.ExpandMore,
-                                        contentDescription = "Expand vaccine",
+                                        contentDescription = "Expand vaccine list",
                                         tint = Primary,
                                         modifier = Modifier
                                             .size(18.dp)
@@ -258,14 +270,14 @@ fun ScanScreen(
                                     ) {
                                         Icon(
                                             Icons.Default.Delete,
-                                            contentDescription = "Remove vaccine",
+                                            contentDescription = "Remove all vaccines",
                                             tint = Color(0xFFC62828),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
 
-                                // ── Vaccine detail sub-panel ─────────────────────
+                                // ── Expanded: list each vaccine + shared admin info ──
                                 AnimatedVisibility(
                                     visible = vaccineDetailsExpanded,
                                     enter = expandVertically(),
@@ -277,23 +289,46 @@ fun ScanScreen(
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(
-                                                start = 48.dp, end = 16.dp, top = 10.dp, bottom = 14.dp
+                                                start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp
                                             ),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            // Dosage row (display only — edit via the Info screen)
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = "Dosage",
-                                                    fontSize = 12.sp,
-                                                    color = TextSecondary,
-                                                    modifier = Modifier.width(80.dp)
-                                                )
-                                                Text(
-                                                    text = "${fmtDosage(selectedDosage)} $selectedDosageUnit",
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = TextPrimary
+                                            // Individual vaccine name rows
+                                            vaccineNames.forEachIndexed { idx, name ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Surface(
+                                                        color = Primary.copy(alpha = 0.10f),
+                                                        shape = androidx.compose.foundation.shape.CircleShape
+                                                    ) {
+                                                        Text(
+                                                            text = "${idx + 1}",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Primary,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = name,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = TextPrimary,
+                                                        modifier = Modifier.weight(1f),
+                                                        maxLines = 2,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            // Divider before admin info
+                                            if (administeredBy.isNotBlank() || signedBy.isNotBlank()) {
+                                                HorizontalDivider(
+                                                    color = Color(0xFFDDE3F0),
+                                                    modifier = Modifier.padding(vertical = 4.dp)
                                                 )
                                             }
 

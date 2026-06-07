@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -50,6 +51,8 @@ fun AdministeredByScreen(
     initialSignedBy: String = "",
     initialSignedByPersonId: Long? = null,
     onEditMedicine: () -> Unit = {},
+    onDeleteMedicine: (index: Int) -> Unit = {},
+    onAllDeleted: () -> Unit = {},
     onNext: (dosages: List<Double>, unit: String, adminId: Long?, adminLabel: String, signedId: Long?, signedLabel: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -57,15 +60,21 @@ fun AdministeredByScreen(
     val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
     val coroutineScope = rememberCoroutineScope()
 
+    // Internal mutable copy so deletions don't require a round-trip to the parent
+    val activeMedicines = remember { mutableStateListOf(*medicines.toTypedArray()) }
+
     // Pager state
     var currentPage by remember { mutableStateOf(0) }
-    val totalPages = medicines.size.coerceAtLeast(1)
+    val totalPages = activeMedicines.size.coerceAtLeast(1)
     val isLastPage = currentPage == totalPages - 1
+
+    // Confirm-delete dialog
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     // Per-medicine dosage texts — pre-fill from initialDosages or initialDosage (first only)
     val dosageTexts = remember {
         mutableStateListOf<String>().apply {
-            repeat(totalPages) { i ->
+            repeat(medicines.size.coerceAtLeast(1)) { i ->
                 val prefill = initialDosages.getOrNull(i)
                     ?: if (i == 0 && initialDosage > 0) initialDosage else null
                 add(prefill?.let {
@@ -140,7 +149,7 @@ fun AdministeredByScreen(
         }
     }
 
-    val currentMedicineName = medicines.getOrNull(currentPage)?.name ?: ""
+    val currentMedicineName = activeMedicines.getOrNull(currentPage)?.name ?: ""
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -194,6 +203,17 @@ fun AdministeredByScreen(
                         }
                     }
                     IconButton(
+                        onClick = { showDeleteDialog = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Remove vaccine",
+                            tint = Color(0xFFE53935),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = { onEditMedicine() },
                         modifier = Modifier.size(32.dp)
                     ) {
@@ -205,6 +225,54 @@ fun AdministeredByScreen(
                         )
                     }
                 }
+            }
+
+            // ── Delete confirmation dialog ────────────────────────────────────
+            if (showDeleteDialog) {
+                AlertDialog(
+                    onDismissRequest = { showDeleteDialog = false },
+                    title = {
+                        Text(
+                            text = "Remove Vaccine",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Remove \"$currentMedicineName\" from this session?",
+                            fontSize = 14.sp,
+                            color = TextPrimary
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showDeleteDialog = false
+                                val removeIndex = currentPage
+                                activeMedicines.removeAt(removeIndex)
+                                if (removeIndex < dosageTexts.size) dosageTexts.removeAt(removeIndex)
+                                if (currentPage >= activeMedicines.size && currentPage > 0) {
+                                    currentPage--
+                                }
+                                onDeleteMedicine(removeIndex)
+                                if (activeMedicines.isEmpty()) onAllDeleted()
+                            }
+                        ) {
+                            Text(
+                                text = "Remove",
+                                color = Color(0xFFE53935),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDeleteDialog = false }) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                )
             }
 
             // ── Dosage card ──────────────────────────────────────────────────

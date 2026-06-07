@@ -44,7 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vet.buffalo.scanner.data.AnimalRecord
@@ -70,7 +73,7 @@ private val InputActiveBg = Color(0xFFF0F8F8)
 private val MutedBg       = Color(0xFFF2F2F2)
 
 private val ActionBarHeight = 74.dp
-private val ApproxKeyboardHeight = 300.dp
+private val ApproxKeyboardHeight = 280.dp
 
 @Composable
 fun ScaleWeightDisplay(
@@ -172,6 +175,7 @@ fun AddTagDialog(
     ) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var tagText by remember { mutableStateOf(prefillVisualNumber) }
 
     var weightText by remember {
@@ -231,6 +235,11 @@ fun AddTagDialog(
     val keyboardVisible = activeField != null
     val isRescan = prefillVisualNumber.isNotBlank() || prefillWeight != null || prefillSex != null
 
+    // Guards the sex/dob scroll effects so they do NOT fire during initial load.
+    // Set to true after a short delay in LaunchedEffect(Unit), by which time all
+    // initial-fill effects have already run without triggering unwanted scrolls.
+    var scrollEffectsEnabled by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         activeField = when {
             isRescan -> null
@@ -238,6 +247,11 @@ fun AddTagDialog(
             activeWeight -> "weight"
             else -> null
         }
+        // Give all initial-fill LaunchedEffects time to run first, then scroll
+        // to the top so the user always sees the beginning of the form.
+        kotlinx.coroutines.delay(150)
+        scrollState.scrollTo(0)
+        scrollEffectsEnabled = true
     }
 
     LaunchedEffect(autoLinked?.id) {
@@ -282,6 +296,7 @@ fun AddTagDialog(
     }
 
     LaunchedEffect(selectedSex) {
+        if (!scrollEffectsEnabled) return@LaunchedEffect
         if (selectedSex == "F") {
             kotlinx.coroutines.delay(200)
             scrollState.animateScrollTo(scrollState.maxValue)
@@ -289,6 +304,7 @@ fun AddTagDialog(
     }
 
     LaunchedEffect(calculatedDob) {
+        if (!scrollEffectsEnabled) return@LaunchedEffect
         if (calculatedDob != null) {
             kotlinx.coroutines.delay(120)
             scrollState.animateScrollTo(scrollState.maxValue)
@@ -296,6 +312,7 @@ fun AddTagDialog(
     }
 
     LaunchedEffect(showCalendar) {
+        if (!scrollEffectsEnabled) return@LaunchedEffect
         if (showCalendar) {
             kotlinx.coroutines.delay(200)
             scrollState.animateScrollTo(scrollState.maxValue)
@@ -306,7 +323,11 @@ fun AddTagDialog(
         when (activeField) {
             "notes" -> {
                 kotlinx.coroutines.delay(150)
-                scrollState.animateScrollTo(scrollState.maxValue)
+                // Scroll to a position that keeps the notes field visible but not at the very top.
+                // We back off from maxValue by about 120dp to keep it in a better typing position.
+                val density = context.resources.displayMetrics.density
+                val backOffPx = (120 * density).toInt()
+                scrollState.animateScrollTo((scrollState.maxValue - backOffPx).coerceAtLeast(0))
             }
 
             "animal" -> {
@@ -919,8 +940,12 @@ private fun BottomDock(
 
 // ── RFID ↔ animal linking ─────────────────────────────────────────────────────
 
-internal fun normalizeRfidDigits(tag: String): String =
-    tag.filter { it.isDigit() }.ifBlank { tag.trim() }
+internal fun normalizeRfidDigits(tag: String): String {
+    val digits = tag.filter { it.isDigit() }.ifBlank { tag.trim() }
+    // FDX-B: scanner may drop the leading '0' (15 digits) while the API keeps it (16 digits).
+    // Normalise both to 15 digits so they always compare equal.
+    return if (digits.length == 16 && digits.startsWith("0")) digits.drop(1) else digits
+}
 
 @Composable
 private fun AnimalDropdownField(
@@ -1373,24 +1398,20 @@ private fun NotesInputField(
                 fontSize = 15.sp
             )
         } else {
-            Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    text = value,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                if (isActive) {
-                    Spacer(Modifier.width(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .height(18.dp)
-                            .background(TealPrimary, RoundedCornerShape(1.dp))
-                    )
-                }
-            }
+            Text(
+                text = buildAnnotatedString {
+                    append(value)
+                    if (isActive) {
+                        withStyle(style = SpanStyle(color = TealPrimary, fontWeight = FontWeight.Bold)) {
+                            append("|")
+                        }
+                    }
+                },
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal,
+                color = TextPrimary,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

@@ -167,6 +167,14 @@ class MainActivity : ComponentActivity() {
     /** Guards against retrySyncPendingTags firing during the initial startup burst.
      *  Also mirrored on scanSyncManager.startupCompleted so the retry loop respects it. */
     private var startupCompleted = false
+    /**
+     * Scan UUIDs that were detected as re-scans (duplicate within the same session).
+     * The background enrichment coroutine checks this set before opening the AnimalInfo
+     * dialog — if the ID is present the dialog is skipped and the set entry is cleared.
+     * This prevents the dialog from appearing when the user scans the same tag twice
+     * quickly (second scan is caught as a duplicate before the coroutine finishes).
+     */
+    private val skipDialogScanIds = mutableSetOf<String>()
     private lateinit var scanSyncManager: ScanSyncManager
     /** True when Weight In is active — set from setContent so addTag can check it. */
     private val weightInActive = mutableStateOf(false)
@@ -185,6 +193,9 @@ class MainActivity : ComponentActivity() {
     private val countedAnimalTagIds = mutableStateOf(setOf<String>())
     /** Animals for the currently selected farm — used for RFID linking in AddTagDialog. */
     private val sessionFarmAnimals = mutableStateListOf<AnimalRecord>()
+    /** The AnimalRecord resolved from the last RFID scan — passed directly as linkedAnimal to
+     *  AddTagDialog so auto-fill works even when sessionFarmAnimals is not yet loaded. */
+    private val pendingLinkedAnimal = mutableStateOf<AnimalRecord?>(null)
     private val countScannedTags = mutableStateListOf<ScannedTag>()
 
     /** True only when the Vaccinate function is active in the current scanning session. */
@@ -886,6 +897,20 @@ class MainActivity : ComponentActivity() {
                                     onEditMedicine = {
                                         selectedSection = AppSection.VACCINE_SELECTION
                                     },
+                                    onDeleteMedicine = { index ->
+                                        val current = selectedMedicines.value.toMutableList()
+                                        if (index in current.indices) {
+                                            current.removeAt(index)
+                                            selectedMedicines.value = current
+                                            selectedVaccine.value = current.joinToString(", ") { it.name }
+                                        }
+                                    },
+                                    onAllDeleted = {
+                                        selectedMedicines.value = emptyList()
+                                        selectedVaccine.value = ""
+                                        activeFunctions = activeFunctions - AppSection.VACCINATION
+                                        selectedSection = AppSection.VACCINE_SELECTION
+                                    },
                                     onNext = { dosages, unit, adminId, admin, signedId, signed ->
                                         selectedMedicineDosages.value = dosages
                                         selectedDosage.value = dosages.firstOrNull() ?: 0.0
@@ -1065,6 +1090,23 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onRetrySync = { row ->
                                         scanSyncManager.retrySingleScan(row.scan.id)
+                                    },
+                                    onDeleteScan = { scanId ->
+                                        lifecycleScope.launch {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.deleteScan(scanId)
+                                            }
+                                            refreshSavedSessions()
+                                        }
+                                    },
+                                    onDeleteAllScans = {
+                                        val email = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this@MainActivity)
+                                        lifecycleScope.launch {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.deleteAllScans(email)
+                                            }
+                                            refreshSavedSessions()
+                                        }
                                     }
                                 )
                                 AppSection.MY_PERSONS -> MyAnimalsScreen(
@@ -1098,6 +1140,13 @@ class MainActivity : ComponentActivity() {
 
                     // Edit tag dialog — always shows both fields for editing
                     editingTag?.let { tagToEdit ->
+                        // Resolve the previously linked animal so the dropdown shows it as
+                        // connected and the UUID is preserved when the user saves.
+                        val editLinkedAnimal = remember(tagToEdit.animalUuid, sessionFarmAnimals.size) {
+                            tagToEdit.animalUuid?.let { uuid ->
+                                sessionFarmAnimals.firstOrNull { it.id == uuid }
+                            }
+                        }
                         AddTagDialog(
                             prefillVisualNumber = tagToEdit.visualTagNumber ?: "",
                             prefillWeight   = tagToEdit.weight,
@@ -1105,10 +1154,16 @@ class MainActivity : ComponentActivity() {
                             prefillDob      = tagToEdit.dob,
                             prefillPregnant = tagToEdit.isPregnant,
                             prefillNotes    = tagToEdit.notes,
+                            scannedRfidTag  = tagToEdit.tagId,
+                            linkedAnimal    = editLinkedAnimal,
+                            linkableAnimals = sessionFarmAnimals,
                             activeWeight    = true,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes, animalUuid ->
+                                // Prefer the UUID selected in the dialog; fall back to the one
+                                // already stored on the tag so the link is never accidentally lost.
+                                val resolvedUuid = animalUuid ?: tagToEdit.animalUuid
                                 // Stamp a new timestamp so the buffer table entry reflects
                                 // when the data was updated, not when it was first scanned.
                                 val editedAt = System.currentTimeMillis()
@@ -1122,7 +1177,7 @@ class MainActivity : ComponentActivity() {
                                         dob = dob,
                                         isPregnant = isPregnant,
                                         notes = notes,
-                                        animalUuid = animalUuid,
+                                        animalUuid = resolvedUuid,
                                         syncStatus = SyncStatus.PENDING
                                     )
                                     scannedTags[idx] = t
@@ -1135,7 +1190,7 @@ class MainActivity : ComponentActivity() {
                                     dob = dob,
                                     isPregnant = isPregnant,
                                     notes = notes,
-                                    animalUuid = animalUuid,
+                                    animalUuid = resolvedUuid,
                                     syncStatus = SyncStatus.PENDING
                                 )
                                 if (::scanDb.isInitialized) {
@@ -1162,6 +1217,7 @@ class MainActivity : ComponentActivity() {
                             prefillPregnant     = pendingAddTag.isPregnant,
                             prefillNotes        = pendingAddTag.notes,
                             scannedRfidTag  = pendingAddTag.tagId,
+                            linkedAnimal    = pendingLinkedAnimal.value,
                             linkableAnimals = sessionFarmAnimals,
                             activeAddTag    = AppSection.ADD_TAG in activeFunctions,
                             activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
@@ -1169,6 +1225,9 @@ class MainActivity : ComponentActivity() {
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
                             onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes, animalUuid ->
+                                // Prefer the UUID selected in the dialog; fall back to the UUID
+                                // that was already resolved by findInFarmAnimals so it is never lost.
+                                val resolvedUuid = animalUuid ?: pendingAddTag.animalUuid
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
                                     val t = scannedTags[idx].copy(
@@ -1178,7 +1237,7 @@ class MainActivity : ComponentActivity() {
                                         dob = dob,
                                         isPregnant = isPregnant,
                                         notes = notes,
-                                        animalUuid = animalUuid
+                                        animalUuid = resolvedUuid
                                     )
                                     scannedTags[idx] = t
                                     t
@@ -1189,14 +1248,16 @@ class MainActivity : ComponentActivity() {
                                     dob = dob,
                                     isPregnant = isPregnant,
                                     notes = notes,
-                                    animalUuid = animalUuid
+                                    animalUuid = resolvedUuid
                                 )
                                 scanSyncManager.syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
+                                pendingLinkedAnimal.value = null
                             },
                             onDismiss = {
                                 scannedTags.removeAll { it.id == pendingAddId }
                                 pendingAddTagId.value = null
+                                pendingLinkedAnimal.value = null
                             }
                         )
                     }
@@ -1259,6 +1320,14 @@ class MainActivity : ComponentActivity() {
                                 onLoginSuccess = {
                                     showLoginScreen = false
                                     showQrAuthScreen = false
+                                    // Clear stale animals from any previous user
+                                    sessionFarmAnimals.clear()
+                                    pendingLinkedAnimal.value = null
+                                    lifecycleScope.launch {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            scanDb.clearUserCache()
+                                        }
+                                    }
                                     syncSteps = syncSteps.map {
                                         it.copy(status = SyncStepStatus.PENDING, detail = "")
                                     }
@@ -1279,6 +1348,9 @@ class MainActivity : ComponentActivity() {
                                         showLoginScreen = true
                                         scannedTags.clear()
                                         activeSessionId.value = null
+                                        // Wipe in-memory animal cache so the next user starts clean
+                                        sessionFarmAnimals.clear()
+                                        pendingLinkedAnimal.value = null
                                     } else {
                                         showLoginScreen = false
                                     }
@@ -1292,6 +1364,15 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = {
                                     if (sessionManager.isLoggedIn()) {
                                         showLoginScreen = false
+                                        // Clear stale animals from any previous user before the
+                                        // fresh sync populates the list for the new account
+                                        sessionFarmAnimals.clear()
+                                        pendingLinkedAnimal.value = null
+                                        lifecycleScope.launch {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.clearUserCache()
+                                            }
+                                        }
                                         // Reset sync steps for fresh login
                                         syncSteps = syncSteps.map {
                                             it.copy(status = SyncStepStatus.PENDING, detail = "")
@@ -1682,6 +1763,9 @@ class MainActivity : ComponentActivity() {
             scannedTags.add(0, existing)
             lastScanEvent.value = System.currentTimeMillis()
             duplicateScanFeedback()
+            // Mark this scan UUID so the background enrichment coroutine (which may still
+            // be running from the previous scan of this tag) does NOT open the dialog.
+            skipDialogScanIds.add(existing.id)
             Toast.makeText(this, "Re-scanned — moved to top", Toast.LENGTH_SHORT).show()
             return
         }
@@ -1758,40 +1842,75 @@ class MainActivity : ComponentActivity() {
         // blocks the UI.
         if (::scanDb.isInitialized) {
             lifecycleScope.launch {
-                val enriched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    vet.buffalo.scanner.data.TagHistoryManager.findInFarmAnimals(
-                        scanDb = scanDb,
-                        scanId = id,
-                        tagId = t,
-                        latitude = lat,
-                        longitude = lng,
-                        markNumber = if (groupsOn) currentMarkNumber.value else 1,
-                        markName = if (groupsOn) currentMarkName.value else null,
-                        vaccineName = tagVaccineName,
-                        dosage = tagDosage,
-                        dosageUnit = tagDosageUnit,
-                        administeredBy = tagAdminBy,
-                        administeredByPersonId = tagAdminByPersonId,
-                        signedBy = tagSignedBy,
-                        signedByPersonId = tagSignedByPersonId
-                    ) ?: vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
-                        context = this@MainActivity,
-                        scanDb = scanDb,
-                        scanId = id,
-                        tagId = t,
-                        latitude = lat,
-                        longitude = lng,
-                        markNumber = if (groupsOn) currentMarkNumber.value else 1,
-                        markName = if (groupsOn) currentMarkName.value else null,
-                        vaccineName = tagVaccineName,
-                        dosage = tagDosage,
-                        dosageUnit = tagDosageUnit,
-                        administeredBy = tagAdminBy,
-                        administeredByPersonId = tagAdminByPersonId,
-                        signedBy = tagSignedBy,
-                        signedByPersonId = tagSignedByPersonId
-                    )
+                // Also fetch the full AnimalRecord so we can ensure it's in sessionFarmAnimals
+                // before the dialog opens. This guarantees the RFID-based auto-link in
+                // AddTagDialog works even when sessionFarmAnimals was loaded before the
+                // background animals sync completed.
+                val enrichResult: Pair<ScannedTag, vet.buffalo.scanner.data.AnimalRecord?> =
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val foundAnimal = try { scanDb.findAnimalByRfidTag(t) } catch (e: Exception) { null }
+
+                        // Always build history tag so we can recover weight (and isPregnant)
+                        // stored from a previous scan — AnimalRecord has no weight field.
+                        val historyTag = vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
+                            context = this@MainActivity,
+                            scanDb = scanDb,
+                            scanId = id,
+                            tagId = t,
+                            latitude = lat,
+                            longitude = lng,
+                            markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                            markName = if (groupsOn) currentMarkName.value else null,
+                            vaccineName = tagVaccineName,
+                            dosage = tagDosage,
+                            dosageUnit = tagDosageUnit,
+                            administeredBy = tagAdminBy,
+                            administeredByPersonId = tagAdminByPersonId,
+                            signedBy = tagSignedBy,
+                            signedByPersonId = tagSignedByPersonId
+                        )
+
+                        val farmTag = vet.buffalo.scanner.data.TagHistoryManager.findInFarmAnimals(
+                            scanDb = scanDb,
+                            scanId = id,
+                            tagId = t,
+                            latitude = lat,
+                            longitude = lng,
+                            markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                            markName = if (groupsOn) currentMarkName.value else null,
+                            vaccineName = tagVaccineName,
+                            dosage = tagDosage,
+                            dosageUnit = tagDosageUnit,
+                            administeredBy = tagAdminBy,
+                            administeredByPersonId = tagAdminByPersonId,
+                            signedBy = tagSignedBy,
+                            signedByPersonId = tagSignedByPersonId
+                        )
+
+                        // If the tag matched a farm animal, use that as the primary source
+                        // (UUID, sex, DOB, notes, visual tag) but fill weight/pregnant from
+                        // scan history since AnimalRecord does not store a weight value.
+                        val tag = if (farmTag != null) {
+                            farmTag.copy(
+                                weight    = historyTag.weight ?: farmTag.weight,
+                                isPregnant = historyTag.isPregnant ?: farmTag.isPregnant
+                            )
+                        } else {
+                            historyTag
+                        }
+
+                        Pair(tag, foundAnimal)
+                    }
+                val enriched = enrichResult.first
+                val foundAnimal = enrichResult.second
+                // Keep sessionFarmAnimals up to date so the dropdown list is complete.
+                if (foundAnimal != null && sessionFarmAnimals.none { it.id == foundAnimal.id }) {
+                    sessionFarmAnimals.add(foundAnimal)
                 }
+                // Pass the animal directly as linkedAnimal so auto-fill works regardless
+                // of RFID normalization differences between the scanner and the API.
+                pendingLinkedAnimal.value = foundAnimal
+
                 val idx = scannedTags.indexOfFirst { it.id == id }
                 val finalTag = if (idx >= 0) {
                     val current = scannedTags[idx]
@@ -1803,23 +1922,29 @@ class MainActivity : ComponentActivity() {
                     enriched
                 }
 
+                // Check whether this scan was detected as a re-scan while the coroutine
+                // was running. If so, skip the dialog and sync the enriched data directly.
+                val wasRescanned = skipDialogScanIds.remove(id)
+
                 when {
                     // Open the dialog only after enrichment so farm/API data is
                     // already visible when AnimalInfo is shown.
-                    needsDialog && pendingAddTagId.value == null -> {
+                    needsDialog && !wasRescanned && pendingAddTagId.value == null -> {
                         pendingAddTagId.value = finalTag.id
                     }
-                    // Sync immediately for vaccinate-only / extra scans.
-                    !needsDialog || pendingAddTagId.value != finalTag.id -> {
+                    // Sync immediately for vaccinate-only, extra scans, or re-scans.
+                    !needsDialog || wasRescanned || pendingAddTagId.value != finalTag.id -> {
+                        pendingLinkedAnimal.value = null
                         scanSyncManager.syncTagImmediately(finalTag)
                     }
                 }
             }
         } else {
             // No DB available — sync the placeholder if no dialog is needed.
-            if (needsDialog && pendingAddTagId.value == null) {
+            val wasRescannedNoDB = skipDialogScanIds.remove(id)
+            if (needsDialog && !wasRescannedNoDB && pendingAddTagId.value == null) {
                 pendingAddTagId.value = placeholderTag.id
-            } else if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
+            } else if (!needsDialog || wasRescannedNoDB || pendingAddTagId.value != placeholderTag.id) {
                 scanSyncManager.syncTagImmediately(placeholderTag)
             }
         }

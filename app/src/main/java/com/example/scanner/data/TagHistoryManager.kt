@@ -59,7 +59,7 @@ object TagHistoryManager {
             notes = animal.notes,
             animalUuid = animal.id,
             markNumber = markNumber,
-            markName = markName,
+            markName = markName ?: animal.groupName,
             vaccineName = vaccineName,
             dosage = dosage,
             dosageUnit = dosageUnit,

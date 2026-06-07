@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 30
+private const val DB_VERSION = 32
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -82,7 +82,8 @@ data class AnimalRecord(
     val farmId: String?,               // numeric farm_id stored as string
     val status: String?,               // active / inactive / sold / deceased
     val lastUpdated: Long,             // unix ms — when this record was last fetched
-    val notes: String? = null          // free-form notes from the API "notes" field
+    val notes: String? = null,         // free-form notes from the API "notes" field
+    val groupName: String? = null      // current group name from the API
 )
 
 /**
@@ -123,6 +124,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 dob TEXT,
                 is_pregnant INTEGER,
                 mark_number INTEGER NOT NULL DEFAULT 1,
+                mark_name TEXT,
                 notes TEXT,
                 dosage REAL,
                 dosage_unit TEXT,
@@ -188,7 +190,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 farm_id TEXT,
                 status TEXT,
                 last_updated INTEGER NOT NULL,
-                notes TEXT
+                notes TEXT,
+                group_name TEXT
             )
             """.trimIndent()
         )
@@ -591,6 +594,20 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
         }
+        if (oldVersion < 31) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_ANIMALS ADD COLUMN group_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 32) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN mark_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
     }
 
     /**
@@ -660,6 +677,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
                 if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
                 put("mark_number", markNumber)
+                if (scan.markName != null) put("mark_name", scan.markName) else putNull("mark_name")
                 if (scan.notes != null) put("notes", scan.notes) else putNull("notes")
                 if (scan.dosage != null) put("dosage", scan.dosage) else putNull("dosage")
                 if (scan.dosageUnit != null) put("dosage_unit", scan.dosageUnit) else putNull("dosage_unit")
@@ -757,6 +775,31 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             "id = ?",
             arrayOf(scan.id)
         )
+    }
+
+    /**
+     * Permanently deletes a single scan record by its UUID.
+     * Call this from a background thread (IO dispatcher).
+     */
+    fun deleteScan(scanId: String) {
+        writableDatabase.delete(TABLE_SCANS, "id = ?", arrayOf(scanId))
+    }
+
+    /**
+     * Permanently deletes ALL scan records (for the given user, or all if null).
+     * Scans are linked to sessions, so the user filter goes through the sessions table.
+     * Call this from a background thread (IO dispatcher).
+     */
+    fun deleteAllScans(userEmail: String? = null) {
+        if (userEmail != null) {
+            writableDatabase.execSQL(
+                "DELETE FROM $TABLE_SCANS WHERE session_id IN " +
+                "(SELECT id FROM $TABLE_SESSIONS WHERE user_email = ?)",
+                arrayOf(userEmail)
+            )
+        } else {
+            writableDatabase.delete(TABLE_SCANS, null, null)
+        }
     }
 
     /**
@@ -983,6 +1026,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 c.animal_uuid,
                 c.vaccine_name AS scan_vaccine,
                 c.mark_number,
+                c.mark_name,
                 s.created_at  AS sess_created,
                 s.vaccine_name AS sess_vaccine
             FROM $TABLE_SCANS c
@@ -1012,6 +1056,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val signedPersonIdIdx  = cursor.getColumnIndex("signed_by_person_id")
             val animalUuidIdx      = cursor.getColumnIndex("animal_uuid")
             val markNumIdx         = cursor.getColumnIndex("mark_number")
+            val markNameIdx        = cursor.getColumnIndex("mark_name")
             val sessDateIdx    = cursor.getColumnIndexOrThrow("sess_created")
             val scanVaccIdx    = cursor.getColumnIndex("scan_vaccine")
             val sessVaccIdx    = cursor.getColumnIndex("sess_vaccine")
@@ -1032,6 +1077,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 val signedPersonId= if (signedPersonIdIdx < 0|| cursor.isNull(signedPersonIdIdx))null else cursor.getLong(signedPersonIdIdx)
                 val animalUuid    = if (animalUuidIdx < 0    || cursor.isNull(animalUuidIdx))    null else cursor.getString(animalUuidIdx)
                 val markN         = if (markNumIdx < 0       || cursor.isNull(markNumIdx))       1 else cursor.getInt(markNumIdx)
+                val savedMarkName = if (markNameIdx < 0     || cursor.isNull(markNameIdx))      null else cursor.getString(markNameIdx)
+                val resolvedMarkName = savedMarkName ?: markNames[markN]
                 val vacc   = when {
                     scanVaccIdx >= 0 && !cursor.isNull(scanVaccIdx) -> cursor.getString(scanVaccIdx)
                     sessVaccIdx >= 0 && !cursor.isNull(sessVaccIdx) -> cursor.getString(sessVaccIdx)
@@ -1063,7 +1110,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                             signedByPersonId      = signedPersonId,
                             animalUuid            = animalUuid,
                             markNumber            = markN,
-                            markName              = markNames[markN] ?: "Group $markN"
+                            markName              = resolvedMarkName
                         ),
                         sessionDate = cursor.getLong(sessDateIdx),
                         vaccineName = vacc
@@ -1312,21 +1359,31 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
 
     /**
      * Finds a cached API animal by RFID tag across all farms available to the user.
-     * The scanner normalises tags to digit-only values, but the API can return tags
-     * with spaces, so compare both the raw value and a space-stripped value.
+     *
+     * Handles three common formats:
+     *  - Exact match (raw tagId as scanned)
+     *  - Space-stripped (API may include spaces between digit groups)
+     *  - 16→15 digit FDX-B: if the API stored a 16-digit tag starting with '0' and the
+     *    scanner produced a 15-digit tag (leading zero dropped), both directions are tried.
      */
     fun findAnimalByRfidTag(tagId: String): AnimalRecord? {
-        val normalized = tagId.filter { it.isDigit() }.ifBlank { tagId.trim() }
+        val digitsOnly = tagId.filter { it.isDigit() }.ifBlank { tagId.trim() }
+        // FDX-B: scanner strips leading zero → 15 digits; API may keep it → 16 digits
+        val withLeadingZero = if (digitsOnly.length == 15) "0$digitsOnly" else digitsOnly
+        val withoutLeadingZero = if (digitsOnly.length == 16 && digitsOnly.startsWith("0"))
+            digitsOnly.drop(1) else digitsOnly
         readableDatabase.rawQuery(
             """
             SELECT *
             FROM $TABLE_ANIMALS
             WHERE rfid_tag = ?
                OR REPLACE(rfid_tag, ' ', '') = ?
+               OR REPLACE(rfid_tag, ' ', '') = ?
+               OR REPLACE(rfid_tag, ' ', '') = ?
             ORDER BY last_updated DESC
             LIMIT 1
             """.trimIndent(),
-            arrayOf(tagId, normalized)
+            arrayOf(tagId, digitsOnly, withLeadingZero, withoutLeadingZero)
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             return cursorToAnimalRecord(cursor)
@@ -1337,6 +1394,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
         val animalIdIdx = cursor.getColumnIndex("animal_id")
         val speciesIdx  = cursor.getColumnIndex("species")
         val notesIdx    = cursor.getColumnIndex("notes")
+        val groupIdx    = cursor.getColumnIndex("group_name")
         return AnimalRecord(
             id          = cursor.getString(cursor.getColumnIndexOrThrow("id")),
             animalId    = if (animalIdIdx >= 0 && !cursor.isNull(animalIdIdx)) cursor.getLong(animalIdIdx) else null,
@@ -1350,7 +1408,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             farmId      = cursor.getString(cursor.getColumnIndexOrThrow("farm_id")),
             status      = cursor.getString(cursor.getColumnIndexOrThrow("status")),
             lastUpdated = cursor.getLong(cursor.getColumnIndexOrThrow("last_updated")),
-            notes       = if (notesIdx >= 0 && !cursor.isNull(notesIdx)) cursor.getString(notesIdx) else null
+            notes       = if (notesIdx >= 0 && !cursor.isNull(notesIdx)) cursor.getString(notesIdx) else null,
+            groupName   = if (groupIdx >= 0 && !cursor.isNull(groupIdx)) cursor.getString(groupIdx) else null
         )
     }
 
@@ -1375,6 +1434,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (animal.status != null) put("status", animal.status) else putNull("status")
                 put("last_updated", animal.lastUpdated)
                 if (animal.notes != null) put("notes", animal.notes) else putNull("notes")
+                if (animal.groupName != null) put("group_name", animal.groupName) else putNull("group_name")
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
@@ -1641,6 +1701,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
     fun clearUserCache() {
         writableDatabase.beginTransaction()
         try {
+            // All of these are per-account — wipe them whenever a different user logs in
+            writableDatabase.delete(TABLE_ANIMALS, null, null)
             writableDatabase.delete(TABLE_PERSONS, null, null)
             writableDatabase.delete(TABLE_FARMS, null, null)
             writableDatabase.delete(TABLE_MEDICINES, null, null)

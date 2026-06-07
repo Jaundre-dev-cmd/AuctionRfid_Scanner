@@ -757,6 +757,7 @@ private fun readAnimalEntry(reader: JsonReader): AnimalRecord? {
     var farmId: String?          = null
     var isolationStatus: String? = null
     var animalNotes: String?     = null
+    var groupName: String?       = null
 
     reader.beginObject()
     while (reader.hasNext()) {
@@ -772,6 +773,8 @@ private fun readAnimalEntry(reader: JsonReader): AnimalRecord? {
             "species"          -> species         = readSpeciesName(reader)
             "animal_tags"      -> rfidTag         = readFirstTagId(reader)
             "external_tags"    -> visualTag       = readFirstExternalTag(reader)
+            "group_name"       -> groupName       = animalReadString(reader)
+            "mark"             -> groupName       = animalReadString(reader)
             else               -> reader.skipValue()
         }
     }
@@ -791,7 +794,8 @@ private fun readAnimalEntry(reader: JsonReader): AnimalRecord? {
         farmId      = farmId,
         status      = mapIsolationStatus(isolationStatus),
         lastUpdated = System.currentTimeMillis(),
-        notes       = animalNotes
+        notes       = animalNotes,
+        groupName   = groupName
     )
 }
 
