@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -55,6 +56,7 @@ private val ROW_EVEN    = ScanBgLight
 private val DIVIDER_CLR = ScanDivider
 
 // ── Scanned Animals column widths ─────────────────────────────────────────────
+private val COL_DEL     = 48.dp
 private val COL_NUM     = 36.dp
 private val COL_SYNC    = 72.dp
 private val COL_MARK    = 90.dp
@@ -68,6 +70,7 @@ private val COL_PREG    = 72.dp
 private val COL_LAT     = 108.dp
 private val COL_LNG     = 108.dp
 private val COL_DATE    = 110.dp
+private val COL_NOTES   = 130.dp
 
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -83,9 +86,12 @@ fun MyScansScreen(
     onExportSession: (String) -> Unit = {},
     onExtractAllFiles: () -> Unit = {},
     onRetrySync: (ScanTableRow) -> Unit = {},
+    onDeleteScan: (String) -> Unit = {},
+    onDeleteAllScans: () -> Unit = {},
     onNavigateBack: () -> Unit = {}
 ) {
     var showExportDialog by remember { mutableStateOf(false) }
+    var showDeleteAllDialog by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
     var retryingIds by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
@@ -115,6 +121,17 @@ fun MyScansScreen(
                         modifier = Modifier.size(22.dp)
                     )
                 }
+                IconButton(
+                    onClick = { if (allScans.isNotEmpty()) showDeleteAllDialog = true },
+                    enabled = allScans.isNotEmpty()
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete all scans",
+                        tint = if (allScans.isNotEmpty()) Color(0xFFFF8A80) else ScanTextMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
 
@@ -129,7 +146,8 @@ fun MyScansScreen(
                     kotlinx.coroutines.delay(5_000)
                     retryingIds = retryingIds - row.scan.id
                 }
-            }
+            },
+            onDeleteScan = onDeleteScan
         )
     }
 
@@ -172,6 +190,47 @@ fun MyScansScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showExportDialog = false }) {
+                    Text("Cancel", color = ScanTextMuted)
+                }
+            },
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    // ── Delete all confirmation dialog ───────────────────────────────────────
+    if (showDeleteAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllDialog = false },
+            icon = {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = Color(0xFFC62828),
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = { Text("Delete all scans?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This will permanently delete all ${allScans.size} scan record${if (allScans.size != 1) "s" else ""}. This cannot be undone.",
+                    color = ScanTextMuted,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteAllDialog = false
+                        onDeleteAllScans()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Delete All", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllDialog = false }) {
                     Text("Cancel", color = ScanTextMuted)
                 }
             },
@@ -258,7 +317,8 @@ private fun TabButton(
 private fun ScannedAnimalsTab(
     allScans: List<ScanTableRow>,
     retryingIds: Set<String> = emptySet(),
-    onRetrySync: (ScanTableRow) -> Unit = {}
+    onRetrySync: (ScanTableRow) -> Unit = {},
+    onDeleteScan: (String) -> Unit = {}
 ) {
     val hScroll = rememberScrollState()
 
@@ -278,7 +338,8 @@ private fun ScannedAnimalsTab(
                 isRetrying = row.scan.id in retryingIds,
                 onRetrySync = if (row.scan.syncStatus != SyncStatus.SYNCED) {
                     { onRetrySync(row) }
-                } else null
+                } else null,
+                onDeleteScan = { onDeleteScan(row.scan.id) }
             )
             HorizontalDivider(color = DIVIDER_CLR, thickness = 0.5.dp)
         }
@@ -293,6 +354,7 @@ private fun ScannedHeader(hScroll: ScrollState) {
             .background(HEADER_BG)
             .fillMaxWidth()
     ) {
+        HCell("Del",       COL_DEL)
         HCell("#",         COL_NUM)
         HCell("Sync",      COL_SYNC)
         HCell("Group",     COL_MARK)
@@ -306,6 +368,7 @@ private fun ScannedHeader(hScroll: ScrollState) {
         HCell("Latitude",  COL_LAT)
         HCell("Longit.",   COL_LNG)
         HCell("Date/Time", COL_DATE)
+        HCell("Notes",     COL_NOTES)
     }
 }
 
@@ -316,9 +379,43 @@ private fun ScannedRow(
     isEven: Boolean,
     hScroll: ScrollState,
     isRetrying: Boolean = false,
-    onRetrySync: (() -> Unit)? = null
+    onRetrySync: (() -> Unit)? = null,
+    onDeleteScan: () -> Unit = {}
 ) {
     val tag = row.scan
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete scan?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Are you sure you want to delete this scan record?\n\n" +
+                    "Tag: ${tag.visualTagNumber ?: tag.tagId}\nThis cannot be undone.",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteScan()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            },
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
     Row(
         modifier = Modifier
             .horizontalScroll(hScroll)
@@ -329,6 +426,26 @@ private fun ScannedRow(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Delete button — always first so it's always visible without scrolling
+        Box(
+            modifier = Modifier
+                .width(COL_DEL)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            IconButton(
+                onClick = { showDeleteConfirm = true },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Delete scan",
+                    tint = Color(0xFFB71C1C),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
         DCell(rowNum.toString(), COL_NUM, muted = true, center = true)
 
         // Sync — own column
@@ -336,8 +453,8 @@ private fun ScannedRow(
 
         // Mark — own column
         DCell(
-            tag.markName ?: "Mark ${tag.markNumber}", COL_MARK,
-            color = Color(0xFF6A1B9A),
+            tag.markName ?: "—", COL_MARK,
+            color = if (tag.markName != null) Color(0xFF6A1B9A) else ScanTextMuted,
             size = 11.sp
         )
 
@@ -381,6 +498,11 @@ private fun ScannedRow(
         DCell(tag.latitude?.let  { "%.6f".format(it) } ?: "—", COL_LAT, mono = true, size = 11.sp)
         DCell(tag.longitude?.let { "%.6f".format(it) } ?: "—", COL_LNG, mono = true, size = 11.sp)
         DCell(formatDateTime(tag.timestamp), COL_DATE, size = 11.sp)
+        DCell(
+            tag.notes ?: "—", COL_NOTES,
+            color = if (tag.notes != null) ScanTextDark else ScanTextMuted,
+            size = 11.sp
+        )
     }
 }
 
@@ -522,7 +644,7 @@ fun exportScannedAnimalsCsv(context: Context, allScans: List<ScanTableRow>): Str
 
         val csvContent = buildString {
             // Header row
-            appendLine("Row,Sync Status,Visual Tag #,RFID Tag,Vaccine,Sex,Age/DOB,Pregnant,Latitude,Longitude,Date Scanned,Session Date")
+            appendLine("Row,Sync Status,Visual Tag #,RFID Tag,Vaccine,Sex,Age/DOB,Pregnant,Latitude,Longitude,Date Scanned,Session Date,Notes")
             // Data rows
             allScans.forEachIndexed { idx, row ->
                 val tag = row.scan
@@ -537,7 +659,8 @@ fun exportScannedAnimalsCsv(context: Context, allScans: List<ScanTableRow>): Str
                 val lng = tag.longitude?.let { "%.6f".format(it) } ?: ""
                 val dateScan = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(tag.timestamp))
                 val dateSess = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(row.sessionDate))
-                appendLine("${idx + 1},$syncStatus,$visualTag,$rfidTag,$vaccine,$sex,$dob,$pregnant,$lat,$lng,$dateScan,$dateSess")
+                val notes = csvEscape(tag.notes ?: "")
+                appendLine("${idx + 1},$syncStatus,$visualTag,$rfidTag,$vaccine,$sex,$dob,$pregnant,$lat,$lng,$dateScan,$dateSess,$notes")
             }
         }
 

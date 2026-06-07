@@ -27,7 +27,13 @@ object TagHistoryManager {
         longitude: Double?,
         markNumber: Int,
         markName: String?,
-        vaccineName: String?
+        vaccineName: String?,
+        dosage: Double? = null,
+        dosageUnit: String? = "ml",
+        administeredBy: String? = null,
+        administeredByPersonId: Long? = null,
+        signedBy: String? = null,
+        signedByPersonId: Long? = null
     ): ScannedTag? {
         val animal = try {
             scanDb.findAnimalByRfidTag(tagId)
@@ -50,9 +56,17 @@ object TagHistoryManager {
             visualTagNumber = animal.visualTag,
             sex = animal.sex,
             dob = animal.dateOfBirth,
+            notes = animal.notes,
+            animalUuid = animal.id,
             markNumber = markNumber,
-            markName = markName,
-            vaccineName = vaccineName
+            markName = markName ?: animal.groupName,
+            vaccineName = vaccineName,
+            dosage = dosage,
+            dosageUnit = dosageUnit,
+            administeredBy = administeredBy,
+            administeredByPersonId = administeredByPersonId,
+            signedBy = signedBy,
+            signedByPersonId = signedByPersonId
         )
     }
 
@@ -70,7 +84,13 @@ object TagHistoryManager {
         longitude: Double?,
         markNumber: Int,
         markName: String?,
-        vaccineName: String?
+        vaccineName: String?,
+        dosage: Double? = null,
+        dosageUnit: String? = "ml",
+        administeredBy: String? = null,
+        administeredByPersonId: Long? = null,
+        signedBy: String? = null,
+        signedByPersonId: Long? = null
     ): ScannedTag {
         val email = UserScanFilter.currentUserEmail(context)
         val knownTag = try {
@@ -88,7 +108,12 @@ object TagHistoryManager {
                 longitude = longitude,
                 markNumber = markNumber,
                 markName = markName,
-                vaccineName = vaccineName
+                vaccineName = vaccineName,
+                dosage = dosage,
+                administeredBy = administeredBy,
+                administeredByPersonId = administeredByPersonId,
+                signedBy = signedBy,
+                signedByPersonId = signedByPersonId
             )
         }
 
@@ -108,7 +133,13 @@ object TagHistoryManager {
             isPregnant = knownTag.isPregnant,
             markNumber = markNumber,
             markName = markName,
-            vaccineName = vaccineName
+            vaccineName = vaccineName,
+            dosage = dosage,
+            dosageUnit = dosageUnit,
+            administeredBy = administeredBy,
+            administeredByPersonId = administeredByPersonId,
+            signedBy = signedBy,
+            signedByPersonId = signedByPersonId
         )
     }
 }

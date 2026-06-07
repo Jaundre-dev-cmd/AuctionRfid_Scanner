@@ -8,7 +8,7 @@ import vet.buffalo.scanner.ScannedTag
 import java.util.UUID
 
 private const val DB_NAME = "scanner_data.db"
-private const val DB_VERSION = 24
+private const val DB_VERSION = 32
 private const val TABLE_SESSIONS = "scan_sessions"
 private const val TABLE_SCANS = "scans"
 private const val TABLE_MEDICINES = "medicines"
@@ -81,7 +81,9 @@ data class AnimalRecord(
     val dateOfBirth: String?,          // ISO date string yyyy-MM-dd
     val farmId: String?,               // numeric farm_id stored as string
     val status: String?,               // active / inactive / sold / deceased
-    val lastUpdated: Long              // unix ms — when this record was last fetched
+    val lastUpdated: Long,             // unix ms — when this record was last fetched
+    val notes: String? = null,         // free-form notes from the API "notes" field
+    val groupName: String? = null      // current group name from the API
 )
 
 /**
@@ -122,6 +124,15 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 dob TEXT,
                 is_pregnant INTEGER,
                 mark_number INTEGER NOT NULL DEFAULT 1,
+                mark_name TEXT,
+                notes TEXT,
+                dosage REAL,
+                dosage_unit TEXT,
+                administered_by TEXT,
+                administered_by_person_id INTEGER,
+                signed_by TEXT,
+                signed_by_person_id INTEGER,
+                animal_uuid TEXT,
                 FOREIGN KEY (session_id) REFERENCES $TABLE_SESSIONS(id)
             )
             """.trimIndent()
@@ -178,7 +189,9 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 date_of_birth TEXT,
                 farm_id TEXT,
                 status TEXT,
-                last_updated INTEGER NOT NULL
+                last_updated INTEGER NOT NULL,
+                notes TEXT,
+                group_name TEXT
             )
             """.trimIndent()
         )
@@ -536,6 +549,65 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (!e.message.orEmpty().contains("duplicate column")) throw e
             }
         }
+        if (oldVersion < 25) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN notes TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 26) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_ANIMALS ADD COLUMN notes TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 27) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN dosage REAL")
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN administered_by TEXT")
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN signed_by TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 28) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN dosage_unit TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 29) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN administered_by_person_id INTEGER")
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN signed_by_person_id INTEGER")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 30) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN animal_uuid TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 31) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_ANIMALS ADD COLUMN group_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
+        if (oldVersion < 32) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCANS ADD COLUMN mark_name TEXT")
+            } catch (e: Exception) {
+                if (!e.message.orEmpty().contains("duplicate column")) throw e
+            }
+        }
     }
 
     /**
@@ -605,6 +677,15 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
                 if (cachedPayload != null) put("cached_payload", cachedPayload) else putNull("cached_payload")
                 put("mark_number", markNumber)
+                if (scan.markName != null) put("mark_name", scan.markName) else putNull("mark_name")
+                if (scan.notes != null) put("notes", scan.notes) else putNull("notes")
+                if (scan.dosage != null) put("dosage", scan.dosage) else putNull("dosage")
+                if (scan.dosageUnit != null) put("dosage_unit", scan.dosageUnit) else putNull("dosage_unit")
+                if (scan.administeredBy != null) put("administered_by", scan.administeredBy) else putNull("administered_by")
+                if (scan.administeredByPersonId != null) put("administered_by_person_id", scan.administeredByPersonId) else putNull("administered_by_person_id")
+                if (scan.signedBy != null) put("signed_by", scan.signedBy) else putNull("signed_by")
+                if (scan.signedByPersonId != null) put("signed_by_person_id", scan.signedByPersonId) else putNull("signed_by_person_id")
+                if (scan.animalUuid != null) put("animal_uuid", scan.animalUuid) else putNull("animal_uuid")
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
@@ -681,11 +762,44 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (scan.sex != null) put("sex", scan.sex) else putNull("sex")
                 if (scan.dob != null) put("dob", scan.dob) else putNull("dob")
                 if (scan.isPregnant != null) put("is_pregnant", if (scan.isPregnant) 1 else 0) else putNull("is_pregnant")
+                if (scan.notes != null) put("notes", scan.notes) else putNull("notes")
+                if (scan.dosage != null) put("dosage", scan.dosage) else putNull("dosage")
+                if (scan.dosageUnit != null) put("dosage_unit", scan.dosageUnit) else putNull("dosage_unit")
+                if (scan.administeredBy != null) put("administered_by", scan.administeredBy) else putNull("administered_by")
+                if (scan.administeredByPersonId != null) put("administered_by_person_id", scan.administeredByPersonId) else putNull("administered_by_person_id")
+                if (scan.signedBy != null) put("signed_by", scan.signedBy) else putNull("signed_by")
+                if (scan.signedByPersonId != null) put("signed_by_person_id", scan.signedByPersonId) else putNull("signed_by_person_id")
+                if (scan.animalUuid != null) put("animal_uuid", scan.animalUuid) else putNull("animal_uuid")
                 put("sync_status", scan.syncStatus.name)
             },
             "id = ?",
             arrayOf(scan.id)
         )
+    }
+
+    /**
+     * Permanently deletes a single scan record by its UUID.
+     * Call this from a background thread (IO dispatcher).
+     */
+    fun deleteScan(scanId: String) {
+        writableDatabase.delete(TABLE_SCANS, "id = ?", arrayOf(scanId))
+    }
+
+    /**
+     * Permanently deletes ALL scan records (for the given user, or all if null).
+     * Scans are linked to sessions, so the user filter goes through the sessions table.
+     * Call this from a background thread (IO dispatcher).
+     */
+    fun deleteAllScans(userEmail: String? = null) {
+        if (userEmail != null) {
+            writableDatabase.execSQL(
+                "DELETE FROM $TABLE_SCANS WHERE session_id IN " +
+                "(SELECT id FROM $TABLE_SESSIONS WHERE user_email = ?)",
+                arrayOf(userEmail)
+            )
+        } else {
+            writableDatabase.delete(TABLE_SCANS, null, null)
+        }
     }
 
     /**
@@ -771,7 +885,7 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
         val result = mutableListOf<ScannedTag>()
         readableDatabase.rawQuery(
             """
-            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob, is_pregnant
+            SELECT id, tag_id, timestamp, latitude, longitude, weight, visual_tag_number, sync_status, sex, dob, is_pregnant, notes, dosage, dosage_unit, administered_by, administered_by_person_id, signed_by, signed_by_person_id, animal_uuid
             FROM $TABLE_SCANS
             WHERE session_id = ?
             ORDER BY timestamp DESC
@@ -789,30 +903,54 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val sexIdx     = cursor.getColumnIndex("sex")
             val dobIdx     = cursor.getColumnIndex("dob")
             val pregIdx    = cursor.getColumnIndex("is_pregnant")
+            val notesIdx   = cursor.getColumnIndex("notes")
+            val dosageIdx        = cursor.getColumnIndex("dosage")
+            val unitIdx          = cursor.getColumnIndex("dosage_unit")
+            val adminIdx         = cursor.getColumnIndex("administered_by")
+            val adminPersonIdIdx = cursor.getColumnIndex("administered_by_person_id")
+            val signedIdx        = cursor.getColumnIndex("signed_by")
+            val signedPersonIdIdx= cursor.getColumnIndex("signed_by_person_id")
+            val animalUuidIdx    = cursor.getColumnIndex("animal_uuid")
             while (cursor.moveToNext()) {
-                val lat    = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
-                val lng    = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
-                val wt     = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx)
-                val visual = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx)
-                val status = if (syncIdx < 0 || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
-                             else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
-                                 .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
-                val sex    = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx)
-                val dob    = if (dobIdx < 0 || cursor.isNull(dobIdx)) null else cursor.getString(dobIdx)
-                val preg   = if (pregIdx < 0 || cursor.isNull(pregIdx)) null else cursor.getInt(pregIdx) == 1
+                val lat          = if (cursor.isNull(latIdx)) null else cursor.getDouble(latIdx)
+                val lng          = if (cursor.isNull(lngIdx)) null else cursor.getDouble(lngIdx)
+                val wt           = if (weightIdx < 0 || cursor.isNull(weightIdx)) null else cursor.getDouble(weightIdx)
+                val visual       = if (visualIdx < 0 || cursor.isNull(visualIdx)) null else cursor.getString(visualIdx)
+                val status       = if (syncIdx < 0 || cursor.isNull(syncIdx)) vet.buffalo.scanner.SyncStatus.PENDING
+                                   else runCatching { vet.buffalo.scanner.SyncStatus.valueOf(cursor.getString(syncIdx)) }
+                                       .getOrDefault(vet.buffalo.scanner.SyncStatus.PENDING)
+                val sex          = if (sexIdx < 0 || cursor.isNull(sexIdx)) null else cursor.getString(sexIdx)
+                val dob          = if (dobIdx < 0 || cursor.isNull(dobIdx)) null else cursor.getString(dobIdx)
+                val preg         = if (pregIdx < 0 || cursor.isNull(pregIdx)) null else cursor.getInt(pregIdx) == 1
+                val notes        = if (notesIdx < 0 || cursor.isNull(notesIdx)) null else cursor.getString(notesIdx)
+                val dosage       = if (dosageIdx < 0 || cursor.isNull(dosageIdx)) null else cursor.getDouble(dosageIdx)
+                val unit         = if (unitIdx < 0 || cursor.isNull(unitIdx)) "ml" else cursor.getString(unitIdx)
+                val admin        = if (adminIdx < 0 || cursor.isNull(adminIdx)) null else cursor.getString(adminIdx)
+                val adminPersonId= if (adminPersonIdIdx < 0 || cursor.isNull(adminPersonIdIdx)) null else cursor.getLong(adminPersonIdIdx)
+                val signed       = if (signedIdx < 0 || cursor.isNull(signedIdx)) null else cursor.getString(signedIdx)
+                val signedPersonId= if (signedPersonIdIdx < 0 || cursor.isNull(signedPersonIdIdx)) null else cursor.getLong(signedPersonIdIdx)
+                val animalUuid   = if (animalUuidIdx < 0 || cursor.isNull(animalUuidIdx)) null else cursor.getString(animalUuidIdx)
                 result.add(
                     ScannedTag(
-                        id = cursor.getString(idIdx),
-                        tagId = cursor.getString(tagIdIdx),
-                        timestamp = cursor.getLong(tsIdx),
-                        latitude = lat,
-                        longitude = lng,
-                        weight = wt,
-                        visualTagNumber = visual,
-                        syncStatus = status,
-                        sex = sex,
-                        dob = dob,
-                        isPregnant = preg
+                        id                    = cursor.getString(idIdx),
+                        tagId                 = cursor.getString(tagIdIdx),
+                        timestamp             = cursor.getLong(tsIdx),
+                        latitude              = lat,
+                        longitude             = lng,
+                        weight                = wt,
+                        visualTagNumber       = visual,
+                        syncStatus            = status,
+                        sex                   = sex,
+                        dob                   = dob,
+                        isPregnant            = preg,
+                        notes                 = notes,
+                        dosage                = dosage,
+                        dosageUnit            = unit,
+                        administeredBy        = admin,
+                        administeredByPersonId= adminPersonId,
+                        signedBy              = signed,
+                        signedByPersonId      = signedPersonId,
+                        animalUuid            = animalUuid
                     )
                 )
             }
@@ -883,9 +1021,12 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             SELECT
                 c.id, c.tag_id, c.timestamp, c.latitude, c.longitude,
                 c.weight, c.visual_tag_number, c.sync_status,
-                c.sex, c.dob, c.is_pregnant,
+                c.sex, c.dob, c.is_pregnant, c.notes,
+                c.dosage, c.dosage_unit, c.administered_by, c.administered_by_person_id, c.signed_by, c.signed_by_person_id,
+                c.animal_uuid,
                 c.vaccine_name AS scan_vaccine,
                 c.mark_number,
+                c.mark_name,
                 s.created_at  AS sess_created,
                 s.vaccine_name AS sess_vaccine
             FROM $TABLE_SCANS c
@@ -906,7 +1047,16 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             val sexIdx         = cursor.getColumnIndex("sex")
             val dobIdx         = cursor.getColumnIndex("dob")
             val pregIdx        = cursor.getColumnIndex("is_pregnant")
-            val markNumIdx     = cursor.getColumnIndex("mark_number")
+            val notesIdx       = cursor.getColumnIndex("notes")
+            val dosageIdx          = cursor.getColumnIndex("dosage")
+            val unitIdx            = cursor.getColumnIndex("dosage_unit")
+            val adminIdx           = cursor.getColumnIndex("administered_by")
+            val adminPersonIdIdx   = cursor.getColumnIndex("administered_by_person_id")
+            val signedIdx          = cursor.getColumnIndex("signed_by")
+            val signedPersonIdIdx  = cursor.getColumnIndex("signed_by_person_id")
+            val animalUuidIdx      = cursor.getColumnIndex("animal_uuid")
+            val markNumIdx         = cursor.getColumnIndex("mark_number")
+            val markNameIdx        = cursor.getColumnIndex("mark_name")
             val sessDateIdx    = cursor.getColumnIndexOrThrow("sess_created")
             val scanVaccIdx    = cursor.getColumnIndex("scan_vaccine")
             val sessVaccIdx    = cursor.getColumnIndex("sess_vaccine")
@@ -918,7 +1068,17 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 val sex    = if (sexIdx < 0      || cursor.isNull(sexIdx))           null else cursor.getString(sexIdx)
                 val dob    = if (dobIdx < 0      || cursor.isNull(dobIdx))           null else cursor.getString(dobIdx)
                 val preg   = if (pregIdx < 0     || cursor.isNull(pregIdx))          null else cursor.getInt(pregIdx) == 1
-                val markN  = if (markNumIdx < 0  || cursor.isNull(markNumIdx))       1 else cursor.getInt(markNumIdx)
+                val notes  = if (notesIdx < 0    || cursor.isNull(notesIdx))         null else cursor.getString(notesIdx)
+                val dosage        = if (dosageIdx < 0        || cursor.isNull(dosageIdx))        null else cursor.getDouble(dosageIdx)
+                val unit          = if (unitIdx < 0          || cursor.isNull(unitIdx))          "ml" else cursor.getString(unitIdx)
+                val admin         = if (adminIdx < 0         || cursor.isNull(adminIdx))         null else cursor.getString(adminIdx)
+                val adminPersonId = if (adminPersonIdIdx < 0 || cursor.isNull(adminPersonIdIdx)) null else cursor.getLong(adminPersonIdIdx)
+                val signed        = if (signedIdx < 0        || cursor.isNull(signedIdx))        null else cursor.getString(signedIdx)
+                val signedPersonId= if (signedPersonIdIdx < 0|| cursor.isNull(signedPersonIdIdx))null else cursor.getLong(signedPersonIdIdx)
+                val animalUuid    = if (animalUuidIdx < 0    || cursor.isNull(animalUuidIdx))    null else cursor.getString(animalUuidIdx)
+                val markN         = if (markNumIdx < 0       || cursor.isNull(markNumIdx))       1 else cursor.getInt(markNumIdx)
+                val savedMarkName = if (markNameIdx < 0     || cursor.isNull(markNameIdx))      null else cursor.getString(markNameIdx)
+                val resolvedMarkName = savedMarkName ?: markNames[markN]
                 val vacc   = when {
                     scanVaccIdx >= 0 && !cursor.isNull(scanVaccIdx) -> cursor.getString(scanVaccIdx)
                     sessVaccIdx >= 0 && !cursor.isNull(sessVaccIdx) -> cursor.getString(sessVaccIdx)
@@ -941,8 +1101,16 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                             sex             = sex,
                             dob             = dob,
                             isPregnant      = preg,
-                            markNumber      = markN,
-                            markName        = markNames[markN] ?: "Group $markN"
+                            notes           = notes,
+                            dosage                = dosage,
+                            dosageUnit            = unit,
+                            administeredBy        = admin,
+                            administeredByPersonId= adminPersonId,
+                            signedBy              = signed,
+                            signedByPersonId      = signedPersonId,
+                            animalUuid            = animalUuid,
+                            markNumber            = markN,
+                            markName              = resolvedMarkName
                         ),
                         sessionDate = cursor.getLong(sessDateIdx),
                         vaccineName = vacc
@@ -1191,21 +1359,31 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
 
     /**
      * Finds a cached API animal by RFID tag across all farms available to the user.
-     * The scanner normalises tags to digit-only values, but the API can return tags
-     * with spaces, so compare both the raw value and a space-stripped value.
+     *
+     * Handles three common formats:
+     *  - Exact match (raw tagId as scanned)
+     *  - Space-stripped (API may include spaces between digit groups)
+     *  - 16→15 digit FDX-B: if the API stored a 16-digit tag starting with '0' and the
+     *    scanner produced a 15-digit tag (leading zero dropped), both directions are tried.
      */
     fun findAnimalByRfidTag(tagId: String): AnimalRecord? {
-        val normalized = tagId.filter { it.isDigit() }.ifBlank { tagId.trim() }
+        val digitsOnly = tagId.filter { it.isDigit() }.ifBlank { tagId.trim() }
+        // FDX-B: scanner strips leading zero → 15 digits; API may keep it → 16 digits
+        val withLeadingZero = if (digitsOnly.length == 15) "0$digitsOnly" else digitsOnly
+        val withoutLeadingZero = if (digitsOnly.length == 16 && digitsOnly.startsWith("0"))
+            digitsOnly.drop(1) else digitsOnly
         readableDatabase.rawQuery(
             """
             SELECT *
             FROM $TABLE_ANIMALS
             WHERE rfid_tag = ?
                OR REPLACE(rfid_tag, ' ', '') = ?
+               OR REPLACE(rfid_tag, ' ', '') = ?
+               OR REPLACE(rfid_tag, ' ', '') = ?
             ORDER BY last_updated DESC
             LIMIT 1
             """.trimIndent(),
-            arrayOf(tagId, normalized)
+            arrayOf(tagId, digitsOnly, withLeadingZero, withoutLeadingZero)
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             return cursorToAnimalRecord(cursor)
@@ -1215,6 +1393,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
     private fun cursorToAnimalRecord(cursor: android.database.Cursor): AnimalRecord {
         val animalIdIdx = cursor.getColumnIndex("animal_id")
         val speciesIdx  = cursor.getColumnIndex("species")
+        val notesIdx    = cursor.getColumnIndex("notes")
+        val groupIdx    = cursor.getColumnIndex("group_name")
         return AnimalRecord(
             id          = cursor.getString(cursor.getColumnIndexOrThrow("id")),
             animalId    = if (animalIdIdx >= 0 && !cursor.isNull(animalIdIdx)) cursor.getLong(animalIdIdx) else null,
@@ -1227,7 +1407,9 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
             dateOfBirth = cursor.getString(cursor.getColumnIndexOrThrow("date_of_birth")),
             farmId      = cursor.getString(cursor.getColumnIndexOrThrow("farm_id")),
             status      = cursor.getString(cursor.getColumnIndexOrThrow("status")),
-            lastUpdated = cursor.getLong(cursor.getColumnIndexOrThrow("last_updated"))
+            lastUpdated = cursor.getLong(cursor.getColumnIndexOrThrow("last_updated")),
+            notes       = if (notesIdx >= 0 && !cursor.isNull(notesIdx)) cursor.getString(notesIdx) else null,
+            groupName   = if (groupIdx >= 0 && !cursor.isNull(groupIdx)) cursor.getString(groupIdx) else null
         )
     }
 
@@ -1251,6 +1433,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
                 if (animal.farmId != null) put("farm_id", animal.farmId) else putNull("farm_id")
                 if (animal.status != null) put("status", animal.status) else putNull("status")
                 put("last_updated", animal.lastUpdated)
+                if (animal.notes != null) put("notes", animal.notes) else putNull("notes")
+                if (animal.groupName != null) put("group_name", animal.groupName) else putNull("group_name")
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
@@ -1517,6 +1701,8 @@ class ScanDatabaseHelper(private val appContext: Context) : SQLiteOpenHelper(app
     fun clearUserCache() {
         writableDatabase.beginTransaction()
         try {
+            // All of these are per-account — wipe them whenever a different user logs in
+            writableDatabase.delete(TABLE_ANIMALS, null, null)
             writableDatabase.delete(TABLE_PERSONS, null, null)
             writableDatabase.delete(TABLE_FARMS, null, null)
             writableDatabase.delete(TABLE_MEDICINES, null, null)

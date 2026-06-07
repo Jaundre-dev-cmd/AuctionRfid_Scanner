@@ -210,14 +210,6 @@ private fun MedicineTypeCard(type: MedicineType, onClick: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
-            if (type.type != type.name) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = type.type,
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
-            }
         }
         // Chevron
         Text(
