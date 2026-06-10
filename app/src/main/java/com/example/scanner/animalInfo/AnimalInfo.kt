@@ -57,6 +57,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+private val MaleBlue        = Color(0xFF0D47A1) // Dark Blue
 private val TealPrimary   = Color(0xFF2F5B5E)
 private val TealSurface   = Color(0xFFE8F4F5)
 private val PinkAccent    = Color(0xFFD81B60)
@@ -549,8 +550,8 @@ fun AddTagDialog(
                             ToggleChip(
                                 label = "♂  Male",
                                 selected = selectedSex == "M",
-                                selColor = TealPrimary,
-                                selBg = TealSurface,
+                                selColor = MaleBlue,
+                                selBg = MaleBlue,
                                 modifier = Modifier.weight(1f),
                                 height = 46.dp,
                                 onClick = {
