@@ -31,6 +31,7 @@ class ScanSyncManager(
     private val vaccinateActive: MutableState<Boolean>,
     private val selectedVaccine: MutableState<String>,
     private val selectedMedicines: MutableState<List<vet.buffalo.scanner.api.Medicine>>,
+    private val selectedMedicineDosages: MutableState<List<Double>>,
     private val selectedPersonId: MutableState<Long?>,
     private val selectedBunrId: MutableState<Long?>,
     private val groupsActive: MutableState<Boolean>,
@@ -92,16 +93,23 @@ class ScanSyncManager(
                     android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
                 }
 
+                val medicineDosages = selectedMedicineDosages.value
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
-                    activeMedicines.takeIf { it.isNotEmpty() }?.map { medicine ->
+                    activeMedicines.takeIf { it.isNotEmpty() }?.mapIndexed { index, medicine ->
                         vet.buffalo.scanner.api.VaccineEntry(
-                            medicineId             = medicine.id,
-                            medicineName           = medicine.name,
-                            medicinePackageUuidB64 = android.util.Base64.encodeToString(
+                            medicineId                = medicine.id,
+                            medicineName              = medicine.name,
+                            medicinePackageUuidB64    = android.util.Base64.encodeToString(
                                 medicine.id.toString().toByteArray(), android.util.Base64.NO_WRAP
                             ),
-                            administeredByPersonId = userId,
-                            dateOfDose             = scannedAtStr
+                            isSingleDose              = true,
+                            dateOfDose                = scannedAtStr,
+                            amount                    = medicineDosages.getOrNull(index) ?: tag.dosage,
+                            amountUnit                = tag.dosageUnit ?: "ml",
+                            administeredByPersonId    = tag.administeredByPersonId,
+                            administeredByPersonLabel = tag.administeredBy,
+                            signedByPersonId          = tag.signedByPersonId,
+                            signedByPersonLabel       = tag.signedBy
                         )
                     }
 
@@ -110,16 +118,20 @@ class ScanSyncManager(
                 val sessionBunrId = selectedBunrId.value
                 val tagMark: String? = if (groupsActive.value) {
                     tag.markName?.ifBlank { null } ?: "Group ${tag.markNumber}"
-                } else null
+                } else {
+                    tag.markName // Use pre-filled group from animal data if any
+                }
 
                 val tagJsonString: String? =
                     if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || groupsActive.value) {
+                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || tagMark != null
+                        || tag.notes != null || tag.animalUuid != null) {
                         com.google.gson.GsonBuilder()
                             .serializeNulls()
                             .create()
                             .toJson(
                                 vet.buffalo.scanner.api.TagJsonData(
+                                    animalUuid      = tag.animalUuid,
                                     visualTagNumber = visualTagNumber,
                                     sex             = when (tag.sex) { "M" -> "male"; "F" -> "female"; else -> tag.sex },
                                     pregnant        = tag.isPregnant,
@@ -128,7 +140,8 @@ class ScanSyncManager(
                                     vaccines        = vaccines,
                                     personId        = sessionPersonId,
                                     bunrId          = sessionBunrId,
-                                    mark            = tagMark
+                                    mark            = tagMark,
+                                    notes           = tag.notes
                                 )
                             )
                     } else null

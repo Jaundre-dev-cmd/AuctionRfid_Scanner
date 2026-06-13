@@ -72,6 +72,7 @@ import vet.buffalo.scanner.screens.MyScansScreen
 import vet.buffalo.scanner.screens.MyAnimalsScreen
 import vet.buffalo.scanner.screens.ScanScreen
 import vet.buffalo.scanner.screens.VaccineSelectionScreen
+import vet.buffalo.scanner.screens.AdministeredByScreen
 import vet.buffalo.scanner.screens.MedicineTypeSelectionScreen
 import vet.buffalo.scanner.screens.QrAuthScreen
 import vet.buffalo.scanner.screens.SettingsScreen
@@ -121,6 +122,8 @@ class MainActivity : ComponentActivity() {
     private val selectedSessionId = mutableStateOf<String?>(null)
     /** All scans across all sessions — used by the combined table view. */
     private val allScansFlat = mutableStateListOf<vet.buffalo.scanner.data.ScanTableRow>()
+    /** Trigger for scrolling ScanScreen to top. */
+    private val lastScanEvent = mutableStateOf(0L)
     /** Animals loaded from the local DB (populated via future API sync). */
     private val animalsForDisplay = mutableStateListOf<vet.buffalo.scanner.data.AnimalRecord>()
     private lateinit var scanDb: ScanDatabaseHelper
@@ -132,8 +135,6 @@ class MainActivity : ComponentActivity() {
 
     /** Live location from built-in GPS (LocationManager); used when scanning. */
     val latestLocation = mutableStateOf<Location?>(null)
-    /** Manual fallback when GPS never delivers a fix. Pair(lat, lng). Persisted. */
-    val manualLocation = mutableStateOf<Pair<Double, Double>?>(null)
     private lateinit var locationHelper: LocationHelper
     /** Remember active section so location can restart after resume when needed. */
     private var currentSectionForLocation: AppSection = AppSection.HOME
@@ -166,6 +167,14 @@ class MainActivity : ComponentActivity() {
     /** Guards against retrySyncPendingTags firing during the initial startup burst.
      *  Also mirrored on scanSyncManager.startupCompleted so the retry loop respects it. */
     private var startupCompleted = false
+    /**
+     * Scan UUIDs that were detected as re-scans (duplicate within the same session).
+     * The background enrichment coroutine checks this set before opening the AnimalInfo
+     * dialog — if the ID is present the dialog is skipped and the set entry is cleared.
+     * This prevents the dialog from appearing when the user scans the same tag twice
+     * quickly (second scan is caught as a duplicate before the coroutine finishes).
+     */
+    private val skipDialogScanIds = mutableSetOf<String>()
     private lateinit var scanSyncManager: ScanSyncManager
     /** True when Weight In is active — set from setContent so addTag can check it. */
     private val weightInActive = mutableStateOf(false)
@@ -182,11 +191,23 @@ class MainActivity : ComponentActivity() {
     private val selectedCountFarmId = mutableStateOf<String?>(null)
     private val countFarmAnimals = mutableStateListOf<AnimalRecord>()
     private val countedAnimalTagIds = mutableStateOf(setOf<String>())
+    /** Animals for the currently selected farm — used for RFID linking in AddTagDialog. */
+    private val sessionFarmAnimals = mutableStateListOf<AnimalRecord>()
+    /** The AnimalRecord resolved from the last RFID scan — passed directly as linkedAnimal to
+     *  AddTagDialog so auto-fill works even when sessionFarmAnimals is not yet loaded. */
+    private val pendingLinkedAnimal = mutableStateOf<AnimalRecord?>(null)
     private val countScannedTags = mutableStateListOf<ScannedTag>()
 
     /** True only when the Vaccinate function is active in the current scanning session. */
     private val vaccinateActive = mutableStateOf(false)
     private val selectedVaccine = mutableStateOf("")
+    private val selectedDosage = mutableStateOf(1.0)
+    private val selectedDosageUnit = mutableStateOf("ml")
+    private val selectedMedicineDosages = mutableStateOf<List<Double>>(emptyList())
+    private val administeredBy = mutableStateOf("")
+    private val administeredByPersonId = mutableStateOf<Long?>(null)
+    private val signedBy = mutableStateOf("")
+    private val signedByPersonId = mutableStateOf<Long?>(null)
     private val selectedMedicines = mutableStateOf<List<vet.buffalo.scanner.api.Medicine>>(emptyList())
     /** The currently selected medicine type (set on the type-selection screen). */
     private val selectedMedicineTypeId   = mutableStateOf<Long>(0L)
@@ -257,30 +278,30 @@ class MainActivity : ComponentActivity() {
             window.decorView.requestLayout()
         }
 
-        locationHelper = LocationHelper(this, latestLocation, manualLocation, mainHandler)
-        locationHelper.loadManualLocationFromPrefs()
+        locationHelper = LocationHelper(this, latestLocation, mainHandler)
         blePeripheral = BleTagPeripheralController(this)
         // Start GPS warming up on app startup (before user enters Scan screen)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             locationHelper.startLocationUpdates()
         }
         scanSyncManager = ScanSyncManager(
-            context            = this,
-            lifecycleScope     = lifecycleScope,
-            scannedTags        = scannedTags,
-            scanDb             = { if (::scanDb.isInitialized) scanDb else null },
-            vaccinateActive    = vaccinateActive,
-            selectedVaccine    = selectedVaccine,
-            selectedMedicines  = selectedMedicines,
-            selectedPersonId   = selectedPersonId,
-            selectedBunrId     = selectedBunrId,
-            groupsActive       = groupsActive,
-            activeSessionId    = activeSessionId,
-            isNetworkConnected = isNetworkConnected,
-            onSessionsChanged  = { refreshSavedSessions() },
-            selectedPersonName = selectedPersonName,
-            selectedFarmName   = selectedFarmName,
-            getUserEmail       = { SessionManager(this).getEmail() }
+            context                  = this,
+            lifecycleScope           = lifecycleScope,
+            scannedTags              = scannedTags,
+            scanDb                   = { if (::scanDb.isInitialized) scanDb else null },
+            vaccinateActive          = vaccinateActive,
+            selectedVaccine          = selectedVaccine,
+            selectedMedicines        = selectedMedicines,
+            selectedMedicineDosages  = selectedMedicineDosages,
+            selectedPersonId         = selectedPersonId,
+            selectedBunrId           = selectedBunrId,
+            groupsActive             = groupsActive,
+            activeSessionId          = activeSessionId,
+            isNetworkConnected       = isNetworkConnected,
+            onSessionsChanged        = { refreshSavedSessions() },
+            selectedPersonName       = selectedPersonName,
+            selectedFarmName         = selectedFarmName,
+            getUserEmail             = { SessionManager(this).getEmail() }
         )
         scanSyncManager.startSyncRetryLoop()
         updateNetworkState()
@@ -656,7 +677,7 @@ class MainActivity : ComponentActivity() {
                                             ) {
                                                 TopBarStatusPill(
                                                     label = "GPS",
-                                                    isActive = latestLocation.value != null || manualLocation.value != null
+                                                    isActive = latestLocation.value != null
                                                 )
                                                 TopBarStatusPill(
                                                     label = "SIG",
@@ -804,6 +825,14 @@ class MainActivity : ComponentActivity() {
                                             "ScannerBulkScan",
                                             "Farm assignment: person_id=${farmSelection.personId} bunr_id=${farmSelection.bunrId} (${farmSelection.personName} / ${farmSelection.bunrName})"
                                         )
+                                        // Load farm animals for RFID linking in AddTagDialog (all session types)
+                                        lifecycleScope.launch {
+                                            val animals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.getAnimalsForFarm(farmSelection.bunrId.toString())
+                                            }
+                                            sessionFarmAnimals.clear()
+                                            sessionFarmAnimals.addAll(animals)
+                                        }
                                         activeFunctions = pendingFunctions
                                         if (AppSection.COUNT in pendingFunctions) {
                                             selectedCountFarmId.value = farmSelection.bunrId.toString()
@@ -829,6 +858,7 @@ class MainActivity : ComponentActivity() {
                                         selectedBunrId.value     = null
                                         selectedPersonName.value = null
                                         selectedFarmName.value   = null
+                                        sessionFarmAnimals.clear()
                                         if (AppSection.COUNT in pendingFunctions) {
                                             Toast.makeText(this@MainActivity, "Please select a farm to count animals", Toast.LENGTH_SHORT).show()
                                         } else if (AppSection.VACCINATION in pendingFunctions) {
@@ -853,11 +883,56 @@ class MainActivity : ComponentActivity() {
                                     onNext = { medicines ->
                                         selectedMedicines.value = medicines
                                         selectedVaccine.value = medicines.joinToString(", ") { it.name }
+                                        selectedSection = AppSection.ADMINISTERED_BY
+                                    }
+                                )
+                                AppSection.ADMINISTERED_BY -> AdministeredByScreen(
+                                    medicines = selectedMedicines.value,
+                                    initialDosages = selectedMedicineDosages.value,
+                                    initialDosage = selectedDosage.value,
+                                    initialAdministeredBy = administeredBy.value,
+                                    initialAdministeredByPersonId = administeredByPersonId.value,
+                                    initialSignedBy = signedBy.value,
+                                    initialSignedByPersonId = signedByPersonId.value,
+                                    onEditMedicine = {
+                                        selectedSection = AppSection.VACCINE_SELECTION
+                                    },
+                                    onDeleteMedicine = { index ->
+                                        val current = selectedMedicines.value.toMutableList()
+                                        if (index in current.indices) {
+                                            current.removeAt(index)
+                                            selectedMedicines.value = current
+                                            selectedVaccine.value = current.joinToString(", ") { it.name }
+                                        }
+                                    },
+                                    onAllDeleted = {
+                                        selectedMedicines.value = emptyList()
+                                        selectedVaccine.value = ""
+                                        activeFunctions = activeFunctions - AppSection.VACCINATION
+                                        selectedSection = AppSection.VACCINE_SELECTION
+                                    },
+                                    onNext = { dosages, unit, adminId, admin, signedId, signed ->
+                                        selectedMedicineDosages.value = dosages
+                                        selectedDosage.value = dosages.firstOrNull() ?: 0.0
+                                        selectedDosageUnit.value = unit
+                                        administeredByPersonId.value = adminId
+                                        administeredBy.value = admin
+                                        signedByPersonId.value = signedId
+                                        signedBy.value = signed
                                         selectedSection = AppSection.VACCINATION
                                     }
                                 )
                                 AppSection.VACCINATION -> ScanScreen(
                                     selectedVaccine = if (AppSection.VACCINATION in activeFunctions) selectedVaccine.value else "",
+                                    selectedDosage = selectedDosage.value,
+                                    selectedDosageUnit = selectedDosageUnit.value,
+                                    administeredBy = administeredBy.value,
+                                    signedBy = signedBy.value,
+                                    onEditVaccine = {
+                                        addingFunctionToSession = true
+                                        selectedSection = AppSection.ADMINISTERED_BY
+                                    },
+                                    lastScanEvent = lastScanEvent.value,
                                     activeModes = activeFunctions
                                         .filter { it != AppSection.VACCINATION }
                                         .mapNotNull { section ->
@@ -889,15 +964,6 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onEditTag = { tag -> editingTag = tag },
                                     locationState = latestLocation,
-                                    manualLocationState = manualLocation,
-                                    onSetManualLocation = { lat, lng ->
-                                        manualLocation.value = Pair(lat, lng)
-                                        locationHelper.saveManualLocationToPrefs()
-                                    },
-                                    onClearManualLocation = {
-                                        manualLocation.value = null
-                                        locationHelper.saveManualLocationToPrefs()
-                                    },
                                     scannerReady = isScannerArmedAndReady(
                                         status = serialStatusState.value,
                                         isArmed = continuousScanState.value
@@ -1024,6 +1090,23 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onRetrySync = { row ->
                                         scanSyncManager.retrySingleScan(row.scan.id)
+                                    },
+                                    onDeleteScan = { scanId ->
+                                        lifecycleScope.launch {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.deleteScan(scanId)
+                                            }
+                                            refreshSavedSessions()
+                                        }
+                                    },
+                                    onDeleteAllScans = {
+                                        val email = vet.buffalo.scanner.data.UserScanFilter.currentUserEmail(this@MainActivity)
+                                        lifecycleScope.launch {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.deleteAllScans(email)
+                                            }
+                                            refreshSavedSessions()
+                                        }
                                     }
                                 )
                                 AppSection.MY_PERSONS -> MyAnimalsScreen(
@@ -1057,16 +1140,30 @@ class MainActivity : ComponentActivity() {
 
                     // Edit tag dialog — always shows both fields for editing
                     editingTag?.let { tagToEdit ->
+                        // Resolve the previously linked animal so the dropdown shows it as
+                        // connected and the UUID is preserved when the user saves.
+                        val editLinkedAnimal = remember(tagToEdit.animalUuid, sessionFarmAnimals.size) {
+                            tagToEdit.animalUuid?.let { uuid ->
+                                sessionFarmAnimals.firstOrNull { it.id == uuid }
+                            }
+                        }
                         AddTagDialog(
                             prefillVisualNumber = tagToEdit.visualTagNumber ?: "",
                             prefillWeight   = tagToEdit.weight,
                             prefillSex      = tagToEdit.sex,
                             prefillDob      = tagToEdit.dob,
                             prefillPregnant = tagToEdit.isPregnant,
+                            prefillNotes    = tagToEdit.notes,
+                            scannedRfidTag  = tagToEdit.tagId,
+                            linkedAnimal    = editLinkedAnimal,
+                            linkableAnimals = sessionFarmAnimals,
                             activeWeight    = true,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
-                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes, animalUuid ->
+                                // Prefer the UUID selected in the dialog; fall back to the one
+                                // already stored on the tag so the link is never accidentally lost.
+                                val resolvedUuid = animalUuid ?: tagToEdit.animalUuid
                                 // Stamp a new timestamp so the buffer table entry reflects
                                 // when the data was updated, not when it was first scanned.
                                 val editedAt = System.currentTimeMillis()
@@ -1079,6 +1176,8 @@ class MainActivity : ComponentActivity() {
                                         sex = sex,
                                         dob = dob,
                                         isPregnant = isPregnant,
+                                        notes = notes,
+                                        animalUuid = resolvedUuid,
                                         syncStatus = SyncStatus.PENDING
                                     )
                                     scannedTags[idx] = t
@@ -1090,6 +1189,8 @@ class MainActivity : ComponentActivity() {
                                     sex = sex,
                                     dob = dob,
                                     isPregnant = isPregnant,
+                                    notes = notes,
+                                    animalUuid = resolvedUuid,
                                     syncStatus = SyncStatus.PENDING
                                 )
                                 if (::scanDb.isInitialized) {
@@ -1114,37 +1215,62 @@ class MainActivity : ComponentActivity() {
                             prefillSex          = pendingAddTag.sex,
                             prefillDob          = pendingAddTag.dob,
                             prefillPregnant     = pendingAddTag.isPregnant,
+                            prefillNotes        = pendingAddTag.notes,
+                            scannedRfidTag  = pendingAddTag.tagId,
+                            linkedAnimal    = pendingLinkedAnimal.value,
+                            linkableAnimals = sessionFarmAnimals,
                             activeAddTag    = AppSection.ADD_TAG in activeFunctions,
                             activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
                             activeDob       = AppSection.DOB in activeFunctions,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
-                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes, animalUuid ->
+                                // Prefer the UUID selected in the dialog; fall back to the UUID
+                                // that was already resolved by findInFarmAnimals so it is never lost.
+                                val resolvedUuid = animalUuid ?: pendingAddTag.animalUuid
                                 val idx = scannedTags.indexOfFirst { it.id == pendingAddId }
                                 val finalTag = if (idx >= 0) {
-                                    val t = scannedTags[idx].copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
+                                    val t = scannedTags[idx].copy(
+                                        visualTagNumber = visualTagNumber,
+                                        weight = weight,
+                                        sex = sex,
+                                        dob = dob,
+                                        isPregnant = isPregnant,
+                                        notes = notes,
+                                        animalUuid = resolvedUuid
+                                    )
                                     scannedTags[idx] = t
                                     t
-                                } else pendingAddTag.copy(visualTagNumber = visualTagNumber, weight = weight, sex = sex, dob = dob, isPregnant = isPregnant)
+                                } else pendingAddTag.copy(
+                                    visualTagNumber = visualTagNumber,
+                                    weight = weight,
+                                    sex = sex,
+                                    dob = dob,
+                                    isPregnant = isPregnant,
+                                    notes = notes,
+                                    animalUuid = resolvedUuid
+                                )
                                 scanSyncManager.syncTagImmediately(finalTag)
                                 pendingAddTagId.value = null
+                                pendingLinkedAnimal.value = null
                             },
                             onDismiss = {
                                 scannedTags.removeAll { it.id == pendingAddId }
                                 pendingAddTagId.value = null
+                                pendingLinkedAnimal.value = null
                             }
                         )
                     }
 
                     if (showManualAddDialog) {
-                        val curLat = latestLocation.value?.latitude ?: manualLocation.value?.first
-                        val curLng = latestLocation.value?.longitude ?: manualLocation.value?.second
+                        val curLat = latestLocation.value?.latitude
+                        val curLng = latestLocation.value?.longitude
                         AddTagDialog(
                             activeWeight    = AppSection.WEIGHT_IN in activeFunctions || weightState.isConnected,
                             activeDob       = AppSection.DOB in activeFunctions,
                             scaleConnected  = weightState.isConnected,
                             liveScaleWeight = weightState.weightDisplay?.toDoubleOrNull(),
-                            onSave = { visualTagNumber, weight, sex, dob, isPregnant ->
+                            onSave = { visualTagNumber, weight, sex, dob, isPregnant, notes, animalUuid ->
                                 val tagId = visualTagNumber ?: UUID.randomUUID().toString()
                                 val newId = UUID.randomUUID().toString()
                                 val groupsOn = AppSection.GROUPS in activeFunctions
@@ -1158,11 +1284,20 @@ class MainActivity : ComponentActivity() {
                                     sex = sex,
                                     dob = dob,
                                     isPregnant = isPregnant,
+                                    notes = notes,
+                                    animalUuid = animalUuid,
                                     markNumber = if (groupsOn) currentMarkNumber.value else 1,
                                     markName = if (groupsOn) currentMarkName.value else null,
-                                    vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
+                                    vaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null,
+                                    dosage = if (vaccinateActive.value) selectedDosage.value else null,
+                                    dosageUnit = if (vaccinateActive.value) selectedDosageUnit.value else null,
+                                    administeredBy = if (vaccinateActive.value) administeredBy.value.ifBlank { null } else null,
+                                    administeredByPersonId = if (vaccinateActive.value) administeredByPersonId.value else null,
+                                    signedBy = if (vaccinateActive.value) signedBy.value.ifBlank { null } else null,
+                                    signedByPersonId = if (vaccinateActive.value) signedByPersonId.value else null
                                 )
                                 scannedTags.add(0, newTag)
+                                lastScanEvent.value = System.currentTimeMillis()
                                 scanSyncManager.syncTagImmediately(newTag)
                                 showManualAddDialog = false
                             },
@@ -1185,6 +1320,14 @@ class MainActivity : ComponentActivity() {
                                 onLoginSuccess = {
                                     showLoginScreen = false
                                     showQrAuthScreen = false
+                                    // Clear stale animals from any previous user
+                                    sessionFarmAnimals.clear()
+                                    pendingLinkedAnimal.value = null
+                                    lifecycleScope.launch {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            scanDb.clearUserCache()
+                                        }
+                                    }
                                     syncSteps = syncSteps.map {
                                         it.copy(status = SyncStepStatus.PENDING, detail = "")
                                     }
@@ -1205,6 +1348,9 @@ class MainActivity : ComponentActivity() {
                                         showLoginScreen = true
                                         scannedTags.clear()
                                         activeSessionId.value = null
+                                        // Wipe in-memory animal cache so the next user starts clean
+                                        sessionFarmAnimals.clear()
+                                        pendingLinkedAnimal.value = null
                                     } else {
                                         showLoginScreen = false
                                     }
@@ -1218,6 +1364,15 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = {
                                     if (sessionManager.isLoggedIn()) {
                                         showLoginScreen = false
+                                        // Clear stale animals from any previous user before the
+                                        // fresh sync populates the list for the new account
+                                        sessionFarmAnimals.clear()
+                                        pendingLinkedAnimal.value = null
+                                        lifecycleScope.launch {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                scanDb.clearUserCache()
+                                            }
+                                        }
                                         // Reset sync steps for fresh login
                                         syncSteps = syncSteps.map {
                                             it.copy(status = SyncStepStatus.PENDING, detail = "")
@@ -1606,7 +1761,11 @@ class MainActivity : ComponentActivity() {
         if (existingIdx >= 0) {
             val existing = scannedTags.removeAt(existingIdx)
             scannedTags.add(0, existing)
+            lastScanEvent.value = System.currentTimeMillis()
             duplicateScanFeedback()
+            // Mark this scan UUID so the background enrichment coroutine (which may still
+            // be running from the previous scan of this tag) does NOT open the dialog.
+            skipDialogScanIds.add(existing.id)
             Toast.makeText(this, "Re-scanned — moved to top", Toast.LENGTH_SHORT).show()
             return
         }
@@ -1637,13 +1796,6 @@ class MainActivity : ComponentActivity() {
                         Log.d(TAG_LOCATION, "addTag: using live location from background updates")
                     }
                 }
-                if (lat == null && lng == null) {
-                    manualLocation.value?.let { (mlat, mlng) ->
-                        lat = mlat
-                        lng = mlng
-                        Log.d(TAG_LOCATION, "addTag: using manual location lat=$lat lng=$lng")
-                    }
-                }
             }
         }
         if (!hasPermission) {
@@ -1655,6 +1807,13 @@ class MainActivity : ComponentActivity() {
         // below and updates this row when it finishes.
         val groupsOn = groupsActive.value
         val tagVaccineName = if (vaccinateActive.value) selectedVaccine.value.ifBlank { null } else null
+        val tagDosage = if (vaccinateActive.value) selectedDosage.value else null
+        val tagDosageUnit = if (vaccinateActive.value) selectedDosageUnit.value else null
+        val tagAdminBy = if (vaccinateActive.value) administeredBy.value.ifBlank { null } else null
+        val tagAdminByPersonId = if (vaccinateActive.value) administeredByPersonId.value else null
+        val tagSignedBy = if (vaccinateActive.value) signedBy.value.ifBlank { null } else null
+        val tagSignedByPersonId = if (vaccinateActive.value) signedByPersonId.value else null
+
         val placeholderTag = ScannedTag(
             id = id,
             tagId = t,
@@ -1662,9 +1821,16 @@ class MainActivity : ComponentActivity() {
             longitude = lng,
             markNumber = if (groupsOn) currentMarkNumber.value else 1,
             markName = if (groupsOn) currentMarkName.value else null,
-            vaccineName = tagVaccineName
+            vaccineName = tagVaccineName,
+            dosage = tagDosage,
+            dosageUnit = tagDosageUnit,
+            administeredBy = tagAdminBy,
+            administeredByPersonId = tagAdminByPersonId,
+            signedBy = tagSignedBy,
+            signedByPersonId = tagSignedByPersonId
         )
         scannedTags.add(0, placeholderTag)
+        lastScanEvent.value = System.currentTimeMillis()
         vibrateOnScan()
 
         // Decide whether to show the AnimalInfo entry dialog:
@@ -1676,28 +1842,75 @@ class MainActivity : ComponentActivity() {
         // blocks the UI.
         if (::scanDb.isInitialized) {
             lifecycleScope.launch {
-                val enriched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    vet.buffalo.scanner.data.TagHistoryManager.findInFarmAnimals(
-                        scanDb = scanDb,
-                        scanId = id,
-                        tagId = t,
-                        latitude = lat,
-                        longitude = lng,
-                        markNumber = if (groupsOn) currentMarkNumber.value else 1,
-                        markName = if (groupsOn) currentMarkName.value else null,
-                        vaccineName = tagVaccineName
-                    ) ?: vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
-                        context = this@MainActivity,
-                        scanDb = scanDb,
-                        scanId = id,
-                        tagId = t,
-                        latitude = lat,
-                        longitude = lng,
-                        markNumber = if (groupsOn) currentMarkNumber.value else 1,
-                        markName = if (groupsOn) currentMarkName.value else null,
-                        vaccineName = tagVaccineName
-                    )
+                // Also fetch the full AnimalRecord so we can ensure it's in sessionFarmAnimals
+                // before the dialog opens. This guarantees the RFID-based auto-link in
+                // AddTagDialog works even when sessionFarmAnimals was loaded before the
+                // background animals sync completed.
+                val enrichResult: Pair<ScannedTag, vet.buffalo.scanner.data.AnimalRecord?> =
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val foundAnimal = try { scanDb.findAnimalByRfidTag(t) } catch (e: Exception) { null }
+
+                        // Always build history tag so we can recover weight (and isPregnant)
+                        // stored from a previous scan — AnimalRecord has no weight field.
+                        val historyTag = vet.buffalo.scanner.data.TagHistoryManager.buildTagFromHistory(
+                            context = this@MainActivity,
+                            scanDb = scanDb,
+                            scanId = id,
+                            tagId = t,
+                            latitude = lat,
+                            longitude = lng,
+                            markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                            markName = if (groupsOn) currentMarkName.value else null,
+                            vaccineName = tagVaccineName,
+                            dosage = tagDosage,
+                            dosageUnit = tagDosageUnit,
+                            administeredBy = tagAdminBy,
+                            administeredByPersonId = tagAdminByPersonId,
+                            signedBy = tagSignedBy,
+                            signedByPersonId = tagSignedByPersonId
+                        )
+
+                        val farmTag = vet.buffalo.scanner.data.TagHistoryManager.findInFarmAnimals(
+                            scanDb = scanDb,
+                            scanId = id,
+                            tagId = t,
+                            latitude = lat,
+                            longitude = lng,
+                            markNumber = if (groupsOn) currentMarkNumber.value else 1,
+                            markName = if (groupsOn) currentMarkName.value else null,
+                            vaccineName = tagVaccineName,
+                            dosage = tagDosage,
+                            dosageUnit = tagDosageUnit,
+                            administeredBy = tagAdminBy,
+                            administeredByPersonId = tagAdminByPersonId,
+                            signedBy = tagSignedBy,
+                            signedByPersonId = tagSignedByPersonId
+                        )
+
+                        // If the tag matched a farm animal, use that as the primary source
+                        // (UUID, sex, DOB, notes, visual tag) but fill weight/pregnant from
+                        // scan history since AnimalRecord does not store a weight value.
+                        val tag = if (farmTag != null) {
+                            farmTag.copy(
+                                weight    = historyTag.weight ?: farmTag.weight,
+                                isPregnant = historyTag.isPregnant ?: farmTag.isPregnant
+                            )
+                        } else {
+                            historyTag
+                        }
+
+                        Pair(tag, foundAnimal)
+                    }
+                val enriched = enrichResult.first
+                val foundAnimal = enrichResult.second
+                // Keep sessionFarmAnimals up to date so the dropdown list is complete.
+                if (foundAnimal != null && sessionFarmAnimals.none { it.id == foundAnimal.id }) {
+                    sessionFarmAnimals.add(foundAnimal)
                 }
+                // Pass the animal directly as linkedAnimal so auto-fill works regardless
+                // of RFID normalization differences between the scanner and the API.
+                pendingLinkedAnimal.value = foundAnimal
+
                 val idx = scannedTags.indexOfFirst { it.id == id }
                 val finalTag = if (idx >= 0) {
                     val current = scannedTags[idx]
@@ -1709,23 +1922,29 @@ class MainActivity : ComponentActivity() {
                     enriched
                 }
 
+                // Check whether this scan was detected as a re-scan while the coroutine
+                // was running. If so, skip the dialog and sync the enriched data directly.
+                val wasRescanned = skipDialogScanIds.remove(id)
+
                 when {
                     // Open the dialog only after enrichment so farm/API data is
                     // already visible when AnimalInfo is shown.
-                    needsDialog && pendingAddTagId.value == null -> {
+                    needsDialog && !wasRescanned && pendingAddTagId.value == null -> {
                         pendingAddTagId.value = finalTag.id
                     }
-                    // Sync immediately for vaccinate-only / extra scans.
-                    !needsDialog || pendingAddTagId.value != finalTag.id -> {
+                    // Sync immediately for vaccinate-only, extra scans, or re-scans.
+                    !needsDialog || wasRescanned || pendingAddTagId.value != finalTag.id -> {
+                        pendingLinkedAnimal.value = null
                         scanSyncManager.syncTagImmediately(finalTag)
                     }
                 }
             }
         } else {
             // No DB available — sync the placeholder if no dialog is needed.
-            if (needsDialog && pendingAddTagId.value == null) {
+            val wasRescannedNoDB = skipDialogScanIds.remove(id)
+            if (needsDialog && !wasRescannedNoDB && pendingAddTagId.value == null) {
                 pendingAddTagId.value = placeholderTag.id
-            } else if (!needsDialog || pendingAddTagId.value != placeholderTag.id) {
+            } else if (!needsDialog || wasRescannedNoDB || pendingAddTagId.value != placeholderTag.id) {
                 scanSyncManager.syncTagImmediately(placeholderTag)
             }
         }
@@ -1822,7 +2041,16 @@ class MainActivity : ComponentActivity() {
         }
 
         if (normalizedTag in countedAnimalTagIds.value) {
-            Toast.makeText(this, "Already counted", Toast.LENGTH_SHORT).show()
+            val existingIdx = countScannedTags.indexOfFirst { normalizeForCount(it.tagId) == normalizedTag }
+            if (existingIdx >= 0) {
+                val existing = countScannedTags.removeAt(existingIdx)
+                countScannedTags.add(0, existing)
+                lastScanEvent.value = System.currentTimeMillis()
+                duplicateScanFeedback()
+                Toast.makeText(this, "Already counted — moved to top", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Already counted", Toast.LENGTH_SHORT).show()
+            }
             return
         }
 
@@ -1836,6 +2064,7 @@ class MainActivity : ComponentActivity() {
             dob = animal.dateOfBirth
         )
         countScannedTags.add(0, countedTag)
+        lastScanEvent.value = System.currentTimeMillis()
         vibrateOnScan()
 
         val remaining = (countFarmAnimals.size - countedAnimalTagIds.value.size).coerceAtLeast(0)

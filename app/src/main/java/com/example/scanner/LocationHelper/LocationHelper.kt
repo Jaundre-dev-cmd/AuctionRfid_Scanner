@@ -16,9 +16,6 @@ import androidx.core.content.ContextCompat
 import java.util.function.Consumer
 
 private const val TAG = "ScannerLocation"
-private const val PREFS_LOCATION = "scanner_location"
-private const val KEY_MANUAL_LAT = "manual_lat"
-private const val KEY_MANUAL_LNG = "manual_lng"
 
 /**
  * Manages GPS location tracking for the scanner app.
@@ -30,7 +27,6 @@ private const val KEY_MANUAL_LNG = "manual_lng"
 class LocationHelper(
     private val context: Context,
     val latestLocation: MutableState<Location?>,
-    val manualLocation: MutableState<Pair<Double, Double>?>,
     private val mainHandler: Handler
 ) {
 
@@ -39,26 +35,6 @@ class LocationHelper(
     private var locationPollRunnable: Runnable? = null
     private val locationPollIntervalMs = 2000L
     private var locationPollCount = 0
-
-    fun loadManualLocationFromPrefs() {
-        val prefs = context.getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-        val lat = prefs.getString(KEY_MANUAL_LAT, null)?.toDoubleOrNull()
-        val lng = prefs.getString(KEY_MANUAL_LNG, null)?.toDoubleOrNull()
-        if (lat != null && lng != null) manualLocation.value = Pair(lat, lng)
-    }
-
-    fun saveManualLocationToPrefs() {
-        context.getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE).edit().apply {
-            manualLocation.value?.let { (lat, lng) ->
-                putString(KEY_MANUAL_LAT, lat.toString())
-                putString(KEY_MANUAL_LNG, lng.toString())
-            } ?: run {
-                remove(KEY_MANUAL_LAT)
-                remove(KEY_MANUAL_LNG)
-            }
-            apply()
-        }
-    }
 
     /** Try to get a location from any enabled provider or getBestProvider (Criteria). Also tries ACCURACY_COARSE. */
     fun getLocationFromAnyProvider(lm: LocationManager, logDetail: Boolean = false): Location? {

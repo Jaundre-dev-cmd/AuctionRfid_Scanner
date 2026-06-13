@@ -66,8 +66,9 @@ class SessionManager(context: Context) {
 
     fun logout() {
         saveToken(null)
-        saveEmail(null)
+        prefs.edit().putString(KEY_EMAIL, null).apply()
         saveProfile(null)
+        // DB cleanup is handled by the caller on an IO coroutine to avoid main-thread SQLite
     }
 
     sealed class ProfileResult {

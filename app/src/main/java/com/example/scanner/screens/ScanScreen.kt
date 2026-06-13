@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -99,17 +100,18 @@ fun ScanScreen(
     onDeleteTag: (String) -> Unit = {},
     onEditTag: (ScannedTag) -> Unit = {},
     locationState: State<Location?>,
-    manualLocationState: State<Pair<Double, Double>?>,
     showMarkBar: Boolean = false,
     currentMarkNumber: Int = 1,
     currentMarkName: String = "Group 1",
     onPreviousMark: () -> Unit = {},
     onNextMark: () -> Unit = {},
     onRenameMark: (String) -> Unit = {},
-    onSetManualLocation: (lat: Double, lng: Double) -> Unit,
-    onClearManualLocation: () -> Unit,
     scannerReady: Boolean,
     selectedVaccine: String = "",
+    selectedDosage: Double = 1.0,
+    selectedDosageUnit: String = "ml",
+    administeredBy: String = "",
+    signedBy: String = "",
     activeModes: List<String> = emptyList(),
     countTotal: Int? = null,
     countScanned: Int = 0,
@@ -118,19 +120,19 @@ fun ScanScreen(
     countRemainingTags: List<String> = emptyList(),
     onRemoveFunction: (String) -> Unit = {},
     onAddFunction: () -> Unit = {},
-    onTriggerScan: () -> Unit = {}
+    onEditVaccine: () -> Unit = {},
+    onTriggerScan: () -> Unit = {},
+    lastScanEvent: Long = 0L
 ) {
     val listState = rememberLazyListState()
     val gpsLocation = locationState.value
-    val manual = manualLocationState.value
-    val hasLocation = gpsLocation != null || manual != null
+    val hasLocation = gpsLocation != null
     val isCountMode = countTotal != null
     val context = LocalContext.current
-    var showManualLocationDialog by remember { mutableStateOf(false) }
     var showRenameMarkDialog by remember { mutableStateOf(false) }
     var renameMarkInput by remember(currentMarkName) { mutableStateOf(currentMarkName) }
 
-    LaunchedEffect(scannedTags.size) {
+    LaunchedEffect(scannedTags.size, lastScanEvent) {
         if (scannedTags.isNotEmpty()) {
             listState.animateScrollToItem(0)
         }
@@ -150,10 +152,19 @@ fun ScanScreen(
         // Active session modes bar — inline expandable panel, no popup so system bars stay hidden
         if (!isCountMode && (selectedVaccine.isNotBlank() || activeModes.isNotEmpty())) {
             var showExpanded by remember { mutableStateOf(false) }
-            val allChips = buildList {
-                if (selectedVaccine.isNotBlank()) add(Pair(selectedVaccine, true))
-                activeModes.forEach { mode -> add(Pair(mode, false)) }
+            var vaccineDetailsExpanded by remember { mutableStateOf(false) }
+
+            // Collapse the panel automatically whenever a new tag is scanned
+            LaunchedEffect(lastScanEvent) {
+                if (lastScanEvent != 0L) {
+                    showExpanded = false
+                    vaccineDetailsExpanded = false
+                }
             }
+
+            // Helper to format a Double neatly (drops ".0" when it's a whole number)
+            fun fmtDosage(v: Double): String =
+                if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
 
             Surface(
                 color = Color.White,
@@ -186,7 +197,7 @@ fun ScanScreen(
                         )
                     }
 
-                    // ── Expandable detail list (NOT a popup — stays in same window) ──
+                    // ── Expandable detail panel ──────────────────────────────────
                     AnimatedVisibility(
                         visible = showExpanded,
                         enter = expandVertically(),
@@ -194,7 +205,188 @@ fun ScanScreen(
                     ) {
                         Column {
                             HorizontalDivider(color = Color(0xFFEEEEEE))
-                            allChips.forEach { (label, isVaccine) ->
+
+                            // ── Vaccine entry (collapsible sub-card) ─────────────
+                            if (selectedVaccine.isNotBlank()) {
+                                val vaccineNames = selectedVaccine
+                                    .split(", ")
+                                    .filter { it.isNotBlank() }
+                                val vaccineCount = vaccineNames.size
+                                val vaccineCountLabel = if (vaccineCount == 1) "1 vaccine" else "$vaccineCount vaccines"
+
+                                // Vaccine header row — tap to expand the list
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { vaccineDetailsExpanded = !vaccineDetailsExpanded }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Vaccines,
+                                        contentDescription = null,
+                                        tint = Primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Vaccines",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = vaccineCountLabel,
+                                            fontSize = 11.sp,
+                                            color = Primary
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Default.ExpandMore,
+                                        contentDescription = "Expand vaccine list",
+                                        tint = Primary,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = if (vaccineDetailsExpanded) 180f else 0f }
+                                    )
+                                    IconButton(
+                                        onClick = { onEditVaccine() },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit vaccine details",
+                                            tint = Primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onRemoveFunction(selectedVaccine)
+                                            if (activeModes.isEmpty()) showExpanded = false
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Remove all vaccines",
+                                            tint = Color(0xFFC62828),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                // ── Expanded: list each vaccine + shared admin info ──
+                                AnimatedVisibility(
+                                    visible = vaccineDetailsExpanded,
+                                    enter = expandVertically(),
+                                    exit = shrinkVertically()
+                                ) {
+                                    Surface(
+                                        color = Color(0xFFF5F7FF),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(
+                                                start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp
+                                            ),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            // Individual vaccine name rows
+                                            vaccineNames.forEachIndexed { idx, name ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Surface(
+                                                        color = Primary.copy(alpha = 0.10f),
+                                                        shape = androidx.compose.foundation.shape.CircleShape
+                                                    ) {
+                                                        Text(
+                                                            text = "${idx + 1}",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Primary,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = name,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = TextPrimary,
+                                                        modifier = Modifier.weight(1f),
+                                                        maxLines = 2,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            // Divider before admin info
+                                            if (administeredBy.isNotBlank() || signedBy.isNotBlank()) {
+                                                HorizontalDivider(
+                                                    color = Color(0xFFDDE3F0),
+                                                    modifier = Modifier.padding(vertical = 4.dp)
+                                                )
+                                            }
+
+                                            // Administered by row
+                                            if (administeredBy.isNotBlank()) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = "Admin by",
+                                                        fontSize = 12.sp,
+                                                        color = TextSecondary,
+                                                        modifier = Modifier.width(80.dp)
+                                                    )
+                                                    Text(
+                                                        text = administeredBy,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = TextPrimary,
+                                                        modifier = Modifier.weight(1f),
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            // Signed by row
+                                            if (signedBy.isNotBlank()) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = "Signed by",
+                                                        fontSize = 12.sp,
+                                                        color = TextSecondary,
+                                                        modifier = Modifier.width(80.dp)
+                                                    )
+                                                    Text(
+                                                        text = signedBy,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = TextPrimary,
+                                                        modifier = Modifier.weight(1f),
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeModes.isNotEmpty()) {
+                                    HorizontalDivider(
+                                        color = Color(0xFFF5F5F5),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
+                            }
+
+                            // ── Non-vaccine modes ────────────────────────────────
+                            activeModes.forEachIndexed { idx, mode ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -203,13 +395,13 @@ fun ScanScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Icon(
-                                        if (isVaccine) Icons.Default.Vaccines else Icons.Default.NoteAdd,
+                                        Icons.Default.NoteAdd,
                                         contentDescription = null,
                                         tint = Primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = label,
+                                        text = mode,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = TextPrimary,
@@ -217,8 +409,10 @@ fun ScanScreen(
                                     )
                                     IconButton(
                                         onClick = {
-                                            onRemoveFunction(label)
-                                            if (allChips.size <= 1) showExpanded = false
+                                            onRemoveFunction(mode)
+                                            if (selectedVaccine.isBlank() && activeModes.size <= 1) {
+                                                showExpanded = false
+                                            }
                                         },
                                         modifier = Modifier.size(36.dp)
                                     ) {
@@ -230,14 +424,15 @@ fun ScanScreen(
                                         )
                                     }
                                 }
-                                if (allChips.indexOf(Pair(label, isVaccine)) < allChips.size - 1) {
+                                if (idx < activeModes.size - 1) {
                                     HorizontalDivider(
                                         color = Color(0xFFF5F5F5),
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
                             }
-                            // Add Function row at the bottom of the panel
+
+                            // ── Add Function row ─────────────────────────────────
                             HorizontalDivider(color = Color(0xFFEEEEEE))
                             Row(
                                 modifier = Modifier
@@ -268,44 +463,6 @@ fun ScanScreen(
             HorizontalDivider(color = Color(0xFFE0E0E0), thickness = 1.dp)
         }
 
-        if (!hasLocation) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                TextButton(onClick = { showManualLocationDialog = true }) {
-                    Text("Set location manually", fontSize = 12.sp, color = Primary)
-                }
-            }
-        } else if (manual != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                TextButton(
-                    onClick = onClearManualLocation,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text("Clear manual location", fontSize = 11.sp, color = Primary)
-                }
-            }
-        }
-        if (showManualLocationDialog) {
-            ManualLocationDialog(
-                initialLat = manual?.first,
-                initialLng = manual?.second,
-                onDismiss = { showManualLocationDialog = false },
-                onConfirm = { lat, lng ->
-                    onSetManualLocation(lat, lng)
-                    showManualLocationDialog = false
-                }
-            )
-        }
 
         if (countTotal != null) {
             CountSummaryCard(
@@ -1022,57 +1179,3 @@ fun DuplicateTagDialog(
     )
 }
 
-@Composable
-private fun ManualLocationDialog(
-    initialLat: Double?,
-    initialLng: Double?,
-    onDismiss: () -> Unit,
-    onConfirm: (lat: Double, lng: Double) -> Unit
-) {
-    var latText by remember(initialLat) { mutableStateOf(initialLat?.toString() ?: "") }
-    var lngText by remember(initialLng) { mutableStateOf(initialLng?.toString() ?: "") }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Set location manually") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Enter coordinates when GPS is unavailable.", fontSize = 13.sp, color = TextSecondary)
-                OutlinedTextField(
-                    value = latText,
-                    onValueChange = { value -> latText = value; error = null },
-                    label = { Text("Latitude") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = lngText,
-                    onValueChange = { value -> lngText = value; error = null },
-                    label = { Text("Longitude") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = Color(0xFFC62828), fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val lat = latText.trim().toDoubleOrNull()
-                    val lng = lngText.trim().toDoubleOrNull()
-                    when {
-                        lat == null || lng == null -> error = "Enter valid numbers"
-                        lat < -90 || lat > 90 -> error = "Latitude must be -90 to 90"
-                        lng < -180 || lng > 180 -> error = "Longitude must be -180 to 180"
-                        else -> onConfirm(lat, lng)
-                    }
-                }
-            ) { Text("Save", color = Primary) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
-        }
-    )
-}
