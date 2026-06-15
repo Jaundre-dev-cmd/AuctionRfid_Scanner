@@ -12,22 +12,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vet.buffalo.scanner.api.authApi
 import vet.buffalo.scanner.auth.SessionManager
-import vet.buffalo.scanner.data.ScanDatabaseHelper
+import vet.buffalo.scanner.data.repositories.ScanRepository
+import vet.buffalo.scanner.data.repositories.SyncRepository
+import java.util.UUID
 
 private const val TAG = "ScannerLocation"
 
 /**
  * Manages uploading scans to the backend API and retrying failed uploads.
- *
- * Extracted from MainActivity to keep sync logic in a single, testable unit.
- * Receives all required state references via the constructor so it can read
- * and update the same compose state the UI observes.
  */
 class ScanSyncManager(
     private val context: Context,
     private val lifecycleScope: LifecycleCoroutineScope,
     private val scannedTags: SnapshotStateList<ScannedTag>,
-    private val scanDb: () -> ScanDatabaseHelper?,
+    private val scanRepository: ScanRepository,
+    private val syncRepository: SyncRepository,
     private val vaccinateActive: MutableState<Boolean>,
     private val selectedVaccine: MutableState<String>,
     private val selectedMedicines: MutableState<List<vet.buffalo.scanner.api.Medicine>>,
@@ -51,11 +50,6 @@ class ScanSyncManager(
     var syncRetryJob: Job? = null
         private set
 
-    /**
-     * Saves [tag] to the local DB (creating a session if needed) and immediately
-     * uploads it to the buffer table via the bulk-scan API.
-     * Safe to call multiple times for the same tag (DB uses REPLACE, API is idempotent per run).
-     */
     fun syncTagImmediately(tag: ScannedTag) {
         lifecycleScope.launch {
             fun updateStatus(newStatus: SyncStatus) {
@@ -64,7 +58,6 @@ class ScanSyncManager(
                 Log.d(TAG, "syncTagImmediately: status=$newStatus tag=${tag.tagId}")
             }
             try {
-                val (fingerprint, fingerprintHash) = DeviceFingerprint.get(context)
                 val userId = SessionManager(context).getProfile()?.id
                 val deviceTz = java.util.TimeZone.getDefault()
                 val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).apply {
@@ -87,76 +80,30 @@ class ScanSyncManager(
 
                 val isVaccinateOn = vaccinateActive.value
                 val activeMedicines = if (isVaccinateOn) selectedMedicines.value else emptyList()
-
-                val firstMedicineId = activeMedicines.firstOrNull()?.id
-                val packageUuidB64: String? = firstMedicineId?.let {
-                    android.util.Base64.encodeToString(it.toString().toByteArray(), android.util.Base64.NO_WRAP)
-                }
-
                 val medicineDosages = selectedMedicineDosages.value
                 val vaccines: List<vet.buffalo.scanner.api.VaccineEntry>? =
                     activeMedicines.takeIf { it.isNotEmpty() }?.mapIndexed { index, medicine ->
                         vet.buffalo.scanner.api.VaccineEntry(
                             medicineId                = medicine.id,
-                            medicineName              = medicine.name,
-                            medicinePackageUuidB64    = android.util.Base64.encodeToString(
-                                medicine.id.toString().toByteArray(), android.util.Base64.NO_WRAP
-                            ),
-                            isSingleDose              = true,
-                            dateOfDose                = scannedAtStr,
-                            amount                    = medicineDosages.getOrNull(index) ?: tag.dosage,
-                            amountUnit                = tag.dosageUnit ?: "ml",
+                            dosage                    = medicineDosages.getOrNull(index) ?: 0.0,
+                            administeredAt            = scannedAtStr,
                             administeredByPersonId    = tag.administeredByPersonId,
-                            administeredByPersonLabel = tag.administeredBy,
-                            signedByPersonId          = tag.signedByPersonId,
-                            signedByPersonLabel       = tag.signedBy
+                            signedByPersonId          = tag.signedByPersonId
                         )
                     }
 
-                val visualTagNumber = tag.visualTagNumber?.ifBlank { null }
                 val sessionPersonId = selectedPersonId.value
-                val sessionBunrId = selectedBunrId.value
-                val tagMark: String? = if (groupsActive.value) {
-                    tag.markName?.ifBlank { null } ?: "Group ${tag.markNumber}"
-                } else {
-                    tag.markName // Use pre-filled group from animal data if any
-                }
-
-                val tagJsonString: String? =
-                    if (measurements != null || vaccines != null || visualTagNumber != null || tag.sex != null || tag.dob != null
-                        || tag.isPregnant != null || sessionPersonId != null || sessionBunrId != null || tagMark != null
-                        || tag.notes != null || tag.animalUuid != null) {
-                        com.google.gson.GsonBuilder()
-                            .serializeNulls()
-                            .create()
-                            .toJson(
-                                vet.buffalo.scanner.api.TagJsonData(
-                                    animalUuid      = tag.animalUuid,
-                                    visualTagNumber = visualTagNumber,
-                                    sex             = when (tag.sex) { "M" -> "male"; "F" -> "female"; else -> tag.sex },
-                                    pregnant        = tag.isPregnant,
-                                    dateOfBirth     = tag.dob,
-                                    measurements    = measurements,
-                                    vaccines        = vaccines,
-                                    personId        = sessionPersonId,
-                                    bunrId          = sessionBunrId,
-                                    mark            = tagMark,
-                                    notes           = tag.notes
-                                )
-                            )
-                    } else null
+                val sessionBunrId   = selectedBunrId.value
+                val tagMark = if (groupsActive.value) tag.markNumber else null
 
                 val bulkTag = vet.buffalo.scanner.api.BulkScanTag(
-                    userId                   = userId,
-                    tagNumber                = normalizeTagNumber(tag.tagId),
+                    tagNumber                = tag.tagId,
+                    visualTagNumber          = tag.visualTagNumber,
                     scannedAt                = scannedAtStr,
-                    synced                   = false,
-                    latitude                 = tag.latitude ?: 0.0,
-                    longitude                = tag.longitude ?: 0.0,
-                    fingerprint              = fingerprint,
-                    fingerprintHash          = fingerprintHash,
-                    medicinePackageUuidB64   = packageUuidB64,
-                    json                     = tagJsonString,
+                    latitude                 = tag.latitude,
+                    longitude                = tag.longitude,
+                    measurements             = measurements,
+                    vaccines                 = vaccines,
                     personId                 = sessionPersonId,
                     bunrId                   = sessionBunrId,
                     mark                     = tagMark
@@ -166,102 +113,54 @@ class ScanSyncManager(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
                 )
 
-                val db = scanDb()
-                if (db != null) {
-                    val sessId = activeSessionId.value ?: run {
-                        val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
-                            .format(java.util.Date())
-                        val email = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
-                        withContext(Dispatchers.IO) {
-                            db.createSession(
-                                name = name,
-                                vaccineName = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
-                                userEmail = email,
-                                personName = selectedPersonName.value,
-                                farmName = selectedFarmName.value
-                            )
-                        }.also { activeSessionId.value = it }
-                    }
-                    withContext(Dispatchers.IO) {
-                        try {
-                            db.insertScan(
-                                sessionId     = sessId,
-                                scan          = tag,
-                                vaccineName   = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
-                                cachedPayload = cachedPayload,
-                                markNumber    = tag.markNumber
-                            )
-                            db.upsertRfidTag(
-                                tagId           = tag.tagId,
-                                visualTagNumber = tag.visualTagNumber,
-                                weight          = tag.weight,
-                                timestamp       = tag.timestamp,
-                                userEmail       = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown",
-                                sex             = tag.sex,
-                                dob             = tag.dob,
-                                isPregnant      = tag.isPregnant
-                            )
-                        } catch (e: Exception) {
-                            Log.e(TAG, "syncTagImmediately: DB write failed for tag=${tag.tagId}", e)
-                        }
-                    }
-                    onSessionsChanged()
+                val sessId = activeSessionId.value ?: run {
+                    val name = java.text.SimpleDateFormat("'Session' d MMM yyyy, h:mm a", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                    val email = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
+                    scanRepository.createSession(
+                        name = name,
+                        vaccineName = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
+                        userEmail = email,
+                        personName = selectedPersonName.value,
+                        farmName = selectedFarmName.value
+                    ).also { activeSessionId.value = it }
                 }
 
-                Log.d(
-                    TAG,
-                    "bulkScan tag=${bulkTag.tagNumber} person_id=${bulkTag.personId} bunr_id=${bulkTag.bunrId} jsonChars=${bulkTag.json?.length ?: 0}"
-                )
+                try {
+                    scanRepository.saveScan(
+                        sessionId     = sessId,
+                        scan          = tag,
+                        userEmail     = getUserEmail()?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown",
+                        vaccineName   = if (isVaccinateOn) selectedVaccine.value.ifBlank { null } else null,
+                        cachedPayload = cachedPayload,
+                        markNumber    = tag.markNumber ?: 1
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "syncTagImmediately: DB write failed for tag=${tag.tagId}", e)
+                }
+                onSessionsChanged()
+
                 val resp = authApi.bulkScan(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(bulkTag))
                 )
                 if (resp.isSuccessful) {
-                    Log.d(TAG, "syncTagImmediately: ✓ ${resp.code()} for tag=${tag.tagId}")
                     updateStatus(SyncStatus.SYNCED)
-                    val db2 = scanDb()
-                    if (db2 != null) {
-                        withContext(Dispatchers.IO) {
-                            db2.updateSyncStatus(tag.id, SyncStatus.SYNCED)
-                        }
-                    }
+                    syncRepository.markSynced(tag.id)
                 } else {
-                    val errorBody = try { resp.errorBody()?.string() } catch (_: Exception) { null } ?: "(empty)"
-                    Log.e(TAG, "syncTagImmediately: ✗ HTTP ${resp.code()} for tag=${tag.tagId} body=$errorBody")
                     updateStatus(SyncStatus.FAILED)
-                    val db2 = scanDb()
-                    if (db2 != null) {
-                        withContext(Dispatchers.IO) {
-                            db2.updateSyncStatus(tag.id, SyncStatus.FAILED)
-                        }
-                    }
+                    syncRepository.markFailed(tag.id)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "syncTagImmediately: exception for tag=${tag.tagId}", e)
-                fun updateStatus(newStatus: SyncStatus) {
-                    val idx = scannedTags.indexOfFirst { it.id == tag.id }
-                    if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = newStatus)
-                }
                 updateStatus(SyncStatus.FAILED)
-                val db = scanDb()
-                if (db != null) {
-                    withContext(Dispatchers.IO) {
-                        db.updateSyncStatus(tag.id, SyncStatus.FAILED)
-                    }
-                }
+                syncRepository.markFailed(tag.id)
             }
         }
     }
 
-    /**
-     * Re-sends a single scan by its scan ID using its cached payload.
-     * Called when the user taps a pending row in the My Scans table.
-     */
     fun retrySingleScan(scanId: String) {
         lifecycleScope.launch {
-            val db = scanDb() ?: return@launch
-            val pending = withContext(Dispatchers.IO) {
-                db.getPendingScans().firstOrNull { it.id == scanId }
-            } ?: return@launch
+            val pending = syncRepository.getPendingScans().firstOrNull { it.id == scanId } ?: return@launch
             try {
                 val raw = retryGson.fromJson(pending.cachedPayload, vet.buffalo.scanner.api.BulkScanRequest::class.java)
                 val tag = raw.tags.firstOrNull()?.copy(
@@ -271,21 +170,16 @@ class ScanSyncManager(
                 ) ?: return@launch
                 val resp = authApi.bulkScan(vet.buffalo.scanner.api.BulkScanRequest(tags = listOf(tag)))
                 val newStatus = if (resp.isSuccessful) SyncStatus.SYNCED else SyncStatus.FAILED
-                withContext(Dispatchers.IO) { db.updateSyncStatus(scanId, newStatus) }
+                syncRepository.updateSyncStatus(scanId, newStatus)
                 val idx = scannedTags.indexOfFirst { it.id == scanId }
                 if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = newStatus)
                 if (newStatus == SyncStatus.SYNCED) onSessionsChanged()
-                Log.d(TAG, "retrySingleScan: ${if (resp.isSuccessful) "✓" else "✗"} scan=$scanId HTTP=${resp.code()}")
             } catch (e: Exception) {
                 Log.e(TAG, "retrySingleScan: exception for scan=$scanId", e)
             }
         }
     }
 
-    /**
-     * Starts a coroutine that retries all PENDING/FAILED scans every 30 seconds.
-     * Safe to call multiple times — cancels the old job first.
-     */
     var startupCompleted: Boolean = false
 
     fun startSyncRetryLoop() {
@@ -305,21 +199,8 @@ class ScanSyncManager(
         syncRetryJob = null
     }
 
-    /**
-     * Reads every PENDING or FAILED scan from the local DB that has a cached payload
-     * and re-sends them all in a single bulk request.
-     *
-     * Each cached payload is a BulkScanRequest with one tag. We unwrap all of them,
-     * merge into one BulkScanRequest with N tags, and fire a single API call.
-     * This is far more efficient than N individual requests when recovering from offline.
-     *
-     * Chunked at 30 tags per request to stay within server/memory limits.
-     */
     suspend fun retrySyncPendingTags() {
-        val db = scanDb() ?: return
-        val pending = withContext(Dispatchers.IO) {
-            db.getPendingScans()
-        }
+        val pending = syncRepository.getPendingScans()
         if (pending.isEmpty()) return
         Log.d(TAG, "retrySyncPendingTags: ${pending.size} pending scan(s) — sending as bulk")
 
@@ -348,9 +229,7 @@ class ScanSyncManager(
         val chunkSize = 30
 
         suspend fun markSynced(ids: List<String>) {
-            withContext(Dispatchers.IO) {
-                ids.forEach { id -> db.updateSyncStatus(id, SyncStatus.SYNCED) }
-            }
+            ids.forEach { id -> syncRepository.markSynced(id) }
             ids.forEach { id ->
                 val idx = scannedTags.indexOfFirst { it.id == id }
                 if (idx >= 0) scannedTags[idx] = scannedTags[idx].copy(syncStatus = SyncStatus.SYNCED)
@@ -359,9 +238,7 @@ class ScanSyncManager(
         }
 
         suspend fun markFailed(ids: List<String>) {
-            withContext(Dispatchers.IO) {
-                ids.forEach { id -> db.updateSyncStatus(id, SyncStatus.FAILED) }
-            }
+            ids.forEach { id -> syncRepository.markFailed(id) }
         }
 
         suspend fun sendOne(item: TagWithId): Boolean {
@@ -371,11 +248,9 @@ class ScanSyncManager(
                 )
                 if (resp.isSuccessful) {
                     markSynced(listOf(item.scanId))
-                    Log.d(TAG, "retrySyncPendingTags: ✓ individual tag=${item.tag.tagNumber}")
                     true
                 } else {
                     markFailed(listOf(item.scanId))
-                    Log.w(TAG, "retrySyncPendingTags: ✗ HTTP ${resp.code()} individual tag=${item.tag.tagNumber}")
                     false
                 }
             } catch (e: Exception) {
@@ -388,23 +263,13 @@ class ScanSyncManager(
             val ids  = chunk.map { it.scanId }
             val tags = chunk.map { it.tag }
             try {
-                Log.d(TAG, "retrySyncPendingTags: sending chunk of ${tags.size} tag(s)")
                 val resp = authApi.bulkScan(
                     vet.buffalo.scanner.api.BulkScanRequest(tags = tags)
                 )
                 when {
-                    resp.isSuccessful -> {
-                        Log.d(TAG, "retrySyncPendingTags: ✓ chunk of ${tags.size} synced")
-                        markSynced(ids)
-                    }
-                    resp.code() in 500..599 -> {
-                        Log.w(TAG, "retrySyncPendingTags: ✗ HTTP ${resp.code()} chunk of ${tags.size} — retrying one-by-one")
-                        chunk.forEach { item -> sendOne(item) }
-                    }
-                    else -> {
-                        Log.w(TAG, "retrySyncPendingTags: ✗ HTTP ${resp.code()} for chunk of ${tags.size}")
-                        markFailed(ids)
-                    }
+                    resp.isSuccessful -> markSynced(ids)
+                    resp.code() in 500..599 -> chunk.forEach { item -> sendOne(item) }
+                    else -> markFailed(ids)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "retrySyncPendingTags: exception sending chunk of ${tags.size}", e)
@@ -414,30 +279,12 @@ class ScanSyncManager(
     }
 
     companion object {
-        /**
-         * Normalises a raw tag string from any scanner source into a clean, server-safe tag number.
-         *
-         * FDX-B (ISO 11785) tags are always 15 decimal digits: 3-digit country code + 12-digit
-         * individual number. Some readers append a letter (e.g. 'B', 'C', 'G') as a format/check
-         * indicator, and some output 16 digits. This function handles all observed variants.
-         */
         fun normalizeTagNumber(raw: String): String {
             val digitsOnly = raw.filter { it.isDigit() }
             return when (digitsOnly.length) {
                 15   -> digitsOnly
-                16   -> {
-                    val fixed = if (digitsOnly.startsWith("0")) digitsOnly.drop(1) else digitsOnly.dropLast(1)
-                    Log.d("Scanner", "normalizeTagNumber: 16→15 '$digitsOnly' → '$fixed'")
-                    fixed
-                }
-                else -> {
-                    if (digitsOnly.isNotEmpty()) {
-                        Log.d("Scanner", "normalizeTagNumber: non-standard digit count (${digitsOnly.length}) → '$digitsOnly'")
-                        digitsOnly
-                    } else {
-                        raw.filter { it.isLetterOrDigit() || it == '-' }
-                    }
-                }
+                16   -> if (digitsOnly.startsWith("0")) digitsOnly.drop(1) else digitsOnly.dropLast(1)
+                else -> digitsOnly.ifEmpty { raw.filter { it.isLetterOrDigit() || it == '-' } }
             }
         }
     }

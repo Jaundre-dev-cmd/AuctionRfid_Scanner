@@ -29,6 +29,7 @@ import vet.buffalo.scanner.ui.theme.TextSecondary
 
 @Composable
 fun VaccineSelectionScreen(
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
     medicineTypeId: Long,
     medicineTypeName: String,
     onNext: (medicines: List<Medicine>) -> Unit
@@ -39,12 +40,11 @@ fun VaccineSelectionScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val scanDb = remember { ScanDatabaseHelper(context) }
 
     LaunchedEffect(medicineTypeId) {
         scope.launch {
             // Show cached medicines for this type immediately
-            val cached = scanDb.getCachedMedicines(medicineTypeId)
+            val cached = cacheRepository.getCachedMedicines(medicineTypeId)
             if (cached.isNotEmpty()) {
                 medicines = cached.sortedBy { it.name.lowercase() }
                 isLoading = false
@@ -55,7 +55,7 @@ fun VaccineSelectionScreen(
                 val response = authApi.getMedicinesList()
                 if (response.isSuccessful) {
                     val all = response.body()?.data ?: emptyList()
-                    scanDb.cacheMedicines(all)
+                    cacheRepository.cacheMedicines(all)
                     val filtered = all.filter { it.medicineTypeId == medicineTypeId }
                     medicines = filtered.sortedBy { it.name.lowercase() }
                     errorMessage = null
@@ -132,7 +132,7 @@ fun VaccineSelectionScreen(
                                         val response = authApi.getMedicinesList()
                                         if (response.isSuccessful) {
                                             val all = response.body()?.data ?: emptyList()
-                                            scanDb.cacheMedicines(all)
+                                            cacheRepository.cacheMedicines(all)
                                             val filtered = all.filter { it.medicineTypeId == medicineTypeId }
                                             medicines = filtered.sortedBy { it.name.lowercase() }
                                             errorMessage = null

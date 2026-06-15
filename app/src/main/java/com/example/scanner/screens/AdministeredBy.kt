@@ -43,6 +43,7 @@ private enum class AdminField { DOSAGE, ADMINISTERED_BY, SIGNED_BY, NONE }
 
 @Composable
 fun AdministeredByScreen(
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
     medicines: List<Medicine> = emptyList(),
     initialDosages: List<Double> = emptyList(),
     initialDosage: Double = 0.0,
@@ -57,7 +58,6 @@ fun AdministeredByScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
     val coroutineScope = rememberCoroutineScope()
 
     // Internal mutable copy so deletions don't require a round-trip to the parent
@@ -102,7 +102,7 @@ fun AdministeredByScreen(
     // Load persons from cache then refresh from API
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            val cached = scanDb.getCachedPersons()
+            val cached = cacheRepository.getCachedPersons()
             if (cached.isNotEmpty()) {
                 persons = cached
                 personsLoading = false
@@ -113,8 +113,8 @@ fun AdministeredByScreen(
             if (resp.isSuccessful) {
                 val result = parsePersons(resp.body())
                 withContext(Dispatchers.IO) {
-                    scanDb.cachePersons(result.persons)
-                    scanDb.cacheAllFarms(result.farmsByPersonId)
+                    cacheRepository.cachePersons(result.persons)
+                    cacheRepository.cacheAllFarms(result.farmsByPersonId)
                 }
                 if (result.persons.isNotEmpty()) persons = result.persons
             }

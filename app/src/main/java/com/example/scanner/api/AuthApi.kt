@@ -10,7 +10,7 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-// ── Firebase Identity Toolkit REST API (no Play Services required) ──────────
+// ── Firebase Identity Toolkit REST API ──────────────────────────────────────
 
 data class FirebaseSignInRequest(
     val email: String,
@@ -51,7 +51,7 @@ data class LoginResponse(
     val user: JsonObject? = null
 )
 
-/** User info from GET /users/by-email — adjust fields to match your API response. */
+/** User info from GET /users/by-email */
 data class UserProfile(
     val id: Long? = null,
     val email: String? = null,
@@ -60,11 +60,11 @@ data class UserProfile(
     @SerializedName("last_name") val lastName: String? = null,
     @SerializedName("full_name") val fullName: String? = null
 ) {
-    fun displayName(): String = listOfNotNull(fullName, name, "$firstName $lastName".trim().takeIf { !it.isBlank() }, email)
+    fun displayName(): String = listOfNotNull(fullName, name, "$firstName $lastName".trim().takeIf { it.isNotBlank() }, email)
         .firstOrNull()?.takeIf { it.isNotBlank() } ?: "User"
 }
 
-/** Request body for POST firebase-oauth — send Firebase ID token to get app JWT. */
+/** Request body for POST firebase-oauth */
 data class FirebaseOAuthRequest(
     @SerializedName("id_token") val idToken: String
 )
@@ -106,6 +106,8 @@ data class DeviceUpdateResponse(
     @SerializedName("status")  val status: Int? = null
 )
 
+// ── Bulk Scan Models ─────────────────────────────────────────────────────────
+
 /** A single weight/measurement entry inside the scan's json data. */
 data class MeasurementEntry(
     @SerializedName("measurement_type_id") val measurementTypeId: Int = 1,
@@ -119,11 +121,13 @@ data class MeasurementEntry(
 /** A single vaccine/medicine entry inside the scan's json data. */
 data class VaccineEntry(
     @SerializedName("medicine_id")                  val medicineId: Long,
-    @SerializedName("medicine_name")                val medicineName: String,
-    @SerializedName("medicine_package_uuid_b64")    val medicinePackageUuidB64: String,
+    @SerializedName("medicine_name")                val medicineName: String? = null,
+    @SerializedName("medicine_package_uuid_b64")    val medicinePackageUuidB64: String? = null,
     @SerializedName("is_single_dose")               val isSingleDose: Boolean = true,
-    @SerializedName("date_of_dose")                 val dateOfDose: String,
-    @SerializedName("amount")                       val amount: Double? = null,
+    @SerializedName("administered_at")              val administeredAt: String,
+    @SerializedName("date_of_dose")                 val dateOfDose: String? = null, // Alias for older APIs
+    @SerializedName("dosage")                       val dosage: Double? = null,
+    @SerializedName("amount")                       val amount: Double? = null, // Alias for older APIs
     @SerializedName("amount_unit")                  val amountUnit: String? = null,
     @SerializedName("administered_by_person_id")    val administeredByPersonId: Long? = null,
     @SerializedName("administered_by_person_label") val administeredByPersonLabel: String? = null,
@@ -132,52 +136,26 @@ data class VaccineEntry(
 )
 
 /**
- * Extra data stored in the server's `json` column on the scan-tags buffer table.
- * Sent as the `"json"` field in each bulk-scan tag entry.
- * Each of the three fields is only included when the corresponding data was recorded:
- *   - visual_tag_number → only when a printed tag number was entered
- *   - measurements      → only when a weight was recorded
- *   - vaccines          → only when a medicine/vaccine session is active
- *
- * person_id / bunr_id: duplicated here and on [BulkScanTag] so backends that only persist from
- * the decoded `json` column still receive the same IDs as Postman/tests (top-level + inner string).
- */
-data class TagJsonData(
-    @SerializedName("animal_uuid")       val animalUuid: String? = null,
-    @SerializedName("visual_tag_number") val visualTagNumber: String? = null,
-    @SerializedName("sex")               val sex: String? = null,
-    @SerializedName("pregnant")          val pregnant: Boolean? = null,
-    @SerializedName("date_of_birth")     val dateOfBirth: String? = null,
-    @SerializedName("measurements")      val measurements: List<MeasurementEntry>? = null,
-    @SerializedName("vaccines")          val vaccines: List<VaccineEntry>? = null,
-    @SerializedName("person_id")         val personId: Long? = null,
-    @SerializedName("bunr_id")           val bunrId: Long? = null,
-    @SerializedName("mark")              val mark: String? = null,
-    @SerializedName("notes")             val notes: String? = null
-)
-
-/**
  * A single tag entry for POST /scan-tags/bulk-scan.
- * Field order and JSON names align with `scanning_animals_buffer` rows.
+ * Updated to include fields required by ScanSyncManager.
  */
 data class BulkScanTag(
-    @SerializedName("user_id")                   val userId: Long?,
+    @SerializedName("user_id")                   val userId: Long? = null,
     @SerializedName("tag_number")                val tagNumber: String,
+    @SerializedName("visual_tag_number")         val visualTagNumber: String? = null,
     @SerializedName("scanned_at")                val scannedAt: String,
     @SerializedName("synced")                    val synced: Boolean = false,
-    @SerializedName("latitude")                  val latitude: Double?,
-    @SerializedName("longitude")                 val longitude: Double?,
-    @SerializedName("fingerprint")               val fingerprint: String,
-    @SerializedName("fingerprint_hash")          val fingerprintHash: String,
-    @SerializedName(value = "package_uuid_b64", alternate = ["medicine_package_uuid_b64"])
-    val medicinePackageUuidB64: String? = null,
-    /**
-     * Serialised as a JSON string (not a nested object) so the server stores it in its json column as-is.
-     */
-    @SerializedName("json")                      val json: String? = null,
+    @SerializedName("latitude")                  val latitude: Double? = null,
+    @SerializedName("longitude")                 val longitude: Double? = null,
+    @SerializedName("fingerprint")               val fingerprint: String? = null,
+    @SerializedName("fingerprint_hash")          val fingerprintHash: String? = null,
+    @SerializedName("measurements")              val measurements: List<MeasurementEntry>? = null,
+    @SerializedName("vaccines")                  val vaccines: List<VaccineEntry>? = null,
     @SerializedName("person_id")                 val personId: Long? = null,
     @SerializedName("bunr_id")                   val bunrId: Long? = null,
-    @SerializedName("mark")                      val mark: String? = null
+    @SerializedName("mark")                      val mark: Int? = null, // Changed to Int to match tag.markNumber
+    @SerializedName("json")                      val json: String? = null,
+    @SerializedName("package_uuid_b64")          val medicinePackageUuidB64: String? = null
 )
 
 /** Request body for POST /scan-tags/bulk-scan */
@@ -190,6 +168,8 @@ data class BulkScanResponse(
     val message: String?,
     val status: Int?
 )
+
+// ── Medicine Models ──────────────────────────────────────────────────────────
 
 /** A single medicine from GET /medicine/get-medicines-list */
 data class Medicine(
@@ -226,6 +206,8 @@ data class MedicineTypesResponse(
     @SerializedName("status")  val status: Int? = null
 )
 
+// ── API Interface ────────────────────────────────────────────────────────────
+
 interface AuthApi {
     @POST("scan-tags/bulk-scan")
     suspend fun bulkScan(@Body body: BulkScanRequest): Response<BulkScanResponse>
@@ -235,50 +217,33 @@ interface AuthApi {
 
     @GET("medicine/search-medicine-type")
     suspend fun searchMedicineType(): Response<MedicineTypesResponse>
+
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): Response<LoginResponse>
 
-    /**
-     * Exchange Firebase ID token (from Google Sign-In) for app JWT.
-     * POST https://api.buffalo.vet/api/firebase-oauth
-     */
     @POST("firebase-oauth")
     suspend fun firebaseOAuth(@Body body: FirebaseOAuthRequest): Response<LoginResponse>
 
-    /** Get current user from token (no email needed). */
     @GET("auth/me")
     suspend fun getMe(): Response<JsonObject>
 
-    /** GET https://api.buffalo.vet/api/users/by-email?email=... */
     @GET("users/by-email")
     suspend fun getUserByEmail(@Query("email") email: String): Response<JsonObject>
 
-    /** POST https://api.buffalo.vet/api/scanner-devices/assign-version */
     @POST("scanner-devices/assign-version")
     suspend fun assignVersion(@Body body: AssignVersionRequest): Response<JsonObject>
 
-    /** POST https://api.buffalo.vet/api/scanner-devices/register */
     @POST("scanner-devices/register")
     suspend fun createDevice(@Body body: RegisterDeviceRequest): Response<JsonObject>
 
-    /** GET https://api.buffalo.vet/api/scanner-devices/{fingerprint} */
     @GET("scanner-devices/{fingerprint}")
     suspend fun getDevice(
         @Path(value = "fingerprint", encoded = true) fingerprint: String
     ): Response<DeviceUpdateResponse>
 
-    // ResponseBody return type — Retrofit delivers the raw stream without running it
-    // through the Gson converter. This prevents OOM on large person/farm responses
-    // (400+ records) because the converter would otherwise buffer the entire JSON tree
-    // into memory as a JsonObject before parsing.
     @GET("persons/get-user-persons")
     suspend fun getUserPersons(): Response<ResponseBody>
 
-    /**
-     * GET /animals/get-animals-by-isolation-id-and-bunr-uuid?uuid={bunrUuid}
-     * Returns all animals registered to a specific farm (bunr) identified by its UUID.
-     * Uses raw ResponseBody to allow streaming JSON parsing without buffering the full response.
-     */
     @GET("animals/get-animals-by-isolation-id-and-bunr-uuid")
     suspend fun getAnimalsByBunrUuid(
         @Query("uuid") bunrUuid: String
@@ -293,10 +258,11 @@ interface AuthApi {
     @GET("qr-auth/approve/{token}")
     suspend fun qrAuthApprove(@Path("token") token: String): Response<JsonObject>
 
-    /** POST https://api.buffalo.vet/api/icc-device */
     @POST("icc-device")
     suspend fun createIccDevice(@Body body: IccDeviceRequest): Response<JsonObject>
 }
+
+// ── Helper Models ────────────────────────────────────────────────────────────
 
 data class RegisterDeviceRequest(
     @SerializedName("fingerprint") val fingerprint: String,
@@ -314,8 +280,6 @@ data class IccDeviceRequest(
     @SerializedName("fingerprint") val fingerprint: String
 )
 
-// ── QR Auth ──────────────────────────────────────────────────────────────────
-
 data class QrAuthInitiateResponse(
     @SerializedName("qr_token") val qrToken: String
 )
@@ -332,50 +296,44 @@ data class QrAuthStatusResponse(
     val user: QrAuthStatusUser? = null
 )
 
-/** Try to get string from JSON object with any of the given keys (e.g. "name", "userName"). */
-private fun JsonObject.stringOrNull(vararg keys: String): String? {
-    for (k in keys) {
-        if (!has(k)) continue
-        try {
-            val s = get(k).getAsString()
-            if (s.isNotBlank()) return s
-        } catch (_: Exception) { }
-    }
-    return null
-}
+// ── Extensions ───────────────────────────────────────────────────────────────
 
-/** Try to get long from JSON (handles number or numeric string). */
-private fun JsonObject.longOrNull(key: String): Long? {
-    if (!has(key)) return null
-    return try {
-        val el = get(key)
-        when {
-            el.isJsonPrimitive && el.asJsonPrimitive.isNumber -> el.getAsLong()
-            el.isJsonPrimitive && el.asJsonPrimitive.isString -> el.getAsString().toLongOrNull()
-            else -> null
-        }
-    } catch (_: Exception) { null }
-}
-
-/**
- * Parse user from GET /users/by-email response.
- * Handles: flat object, or wrapped in "data"/"user"; and multiple field names (snake_case, camelCase).
- */
 fun JsonObject.toUserProfile(): UserProfile? {
     val obj = when {
         has("data") && get("data").isJsonObject -> getAsJsonObject("data")
         has("user") && get("user").isJsonObject -> getAsJsonObject("user")
         else -> this
     }
+    
+    fun JsonObject.stringOrNull(vararg keys: String): String? {
+        for (k in keys) {
+            if (has(k)) {
+                val s = get(k).asString
+                if (s.isNotBlank()) return s
+            }
+        }
+        return null
+    }
+
+    fun JsonObject.longOrNull(key: String): Long? {
+        if (!has(key)) return null
+        val el = get(key)
+        return when {
+            el.isJsonPrimitive && el.asJsonPrimitive.isNumber -> el.asLong
+            el.isJsonPrimitive && el.asJsonPrimitive.isString -> el.asString.toLongOrNull()
+            else -> null
+        }
+    }
+
     val id = obj.longOrNull("id")
     val email = obj.stringOrNull("email")
     val firstName = obj.stringOrNull("first_name", "firstName")
     val lastName = obj.stringOrNull("last_name", "lastName")
     val fullName = obj.stringOrNull("full_name", "fullName")
-    val name = obj.stringOrNull("name", "userName", "displayName")
-        ?: fullName
-        ?: listOfNotNull(firstName, lastName).joinToString(" ").takeIf { it.isNotBlank() }
-    if (id == null && email.isNullOrBlank() && name.isNullOrBlank()) return null
+    val name = obj.stringOrNull("name", "userName", "displayName") ?: fullName ?: "$firstName $lastName".trim()
+
+    if (id == null && email.isNullOrBlank() && name.isBlank()) return null
+    
     return UserProfile(
         id = id,
         email = email,

@@ -31,6 +31,7 @@ import vet.buffalo.scanner.ui.theme.LoginTextSecondary
 @Composable
 fun ProfileScreen(
     sessionManager: SessionManager,
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
     onDismiss: () -> Unit,
     onKeepBarsHidden: () -> Unit = {}
 ) {
@@ -183,7 +184,7 @@ fun ProfileScreen(
                             sessionManager.logout()
                             scope.launch {
                                 withContext(Dispatchers.IO) {
-                                    ScanDatabaseHelper(context).clearUserCache()
+                                    cacheRepository.clearUserCache()
                                 }
                             }
                             onDismiss()

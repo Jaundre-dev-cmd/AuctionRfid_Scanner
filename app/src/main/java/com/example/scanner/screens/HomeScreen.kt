@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.People // Changed from FamilyRestroom
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,15 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vet.buffalo.scanner.AppSection
 import vet.buffalo.scanner.BuildConfig
-import vet.buffalo.scanner.screens.ScanBgLight
-import vet.buffalo.scanner.screens.ScanBorder
-import vet.buffalo.scanner.screens.ScanCardBg
-import vet.buffalo.scanner.screens.ScanDivider
-import vet.buffalo.scanner.screens.ScanPrimary
-import vet.buffalo.scanner.screens.ScanSecondary
-import vet.buffalo.scanner.screens.ScanTextDark
-import vet.buffalo.scanner.screens.ScanTextLight
-import vet.buffalo.scanner.screens.ScanTextMuted
 
 @Composable
 internal fun HomeMenuScreen(
@@ -185,7 +177,26 @@ internal fun HomeMenuScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
-        }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                val linkParentsDisabled = isAddingToSession && AppSection.LINK_PARENTS in currentActiveFunctions
+                HomeFunctionCard(
+                    title = "Link Parents",
+                    icon = Icons.Default.People, 
+                    selected = AppSection.LINK_PARENTS in selected,
+                    onToggle = {
+                        if (!linkParentsDisabled) selected = if (AppSection.LINK_PARENTS in selected)
+                            selected - AppSection.LINK_PARENTS else (selected - AppSection.COUNT) + AppSection.LINK_PARENTS
+                    },
+                    enabled = !linkParentsDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+                HomePlaceholderCard(modifier = Modifier.weight(1f))
+            }
+        } // This brace was missing!
 
         // ── Data ────────────────────────────────────────────────────────────────
         if (!isAddingToSession) {
@@ -279,11 +290,10 @@ internal fun HomeMenuScreen(
                         }
                     }
                 }
-
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp)) // Spacer before version
+        Spacer(modifier = Modifier.height(24.dp))
 
         Text(
             text = "v${BuildConfig.VERSION_NAME}",

@@ -53,6 +53,7 @@ import vet.buffalo.scanner.update.UpdateResult
 fun SettingsScreen(
     currentTone: Int,
     onToneSelected: (Int) -> Unit,
+    onBack: () -> Unit = {},
     updateInfo: UpdateResult.UpdateAvailable? = null,
     blePeripheral: BleTagPeripheralController? = null,
     onOpenBleScreen: () -> Unit = {},

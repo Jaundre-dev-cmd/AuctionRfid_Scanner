@@ -24,6 +24,7 @@ enum class AppSection(val title: String) {
     GROUPS("Groups"),
     ADMINISTERED_BY("Info"),
     REMOTE_SCANNER("BLE Scanner"),
+    LINK_PARENTS("Link Parents"),
     SETTINGS("Settings"),
     WEIGHT_SCALE("Link Scale");
 

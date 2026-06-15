@@ -40,16 +40,26 @@ data class FarmSelection(
     val bunrId: Long,
     val bunrName: String,
     val farmName: String?
-)
+) {
+    fun toFarmItem() = FarmItem(
+        id = bunrId,
+        name = bunrName,
+        owner = null,
+        province = null,
+        farmName = farmName,
+        farmNumber = null,
+        bunrUuid = null
+    )
+}
 
 @Composable
 fun FarmSelectionScreen(
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
     onConfirm: (FarmSelection) -> Unit,
     onSkip: () -> Unit
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val scanDb = remember { vet.buffalo.scanner.data.ScanDatabaseHelper(context) }
 
     var step by remember { mutableStateOf(1) }
 
@@ -78,8 +88,8 @@ fun FarmSelectionScreen(
     LaunchedEffect(Unit) {
         // 1. Load from cache first — instant, no network needed
         withContext(Dispatchers.IO) {
-            val cachedPersons = scanDb.getCachedPersons()
-            val cachedFarmsMap = scanDb.getAllCachedFarms()
+            val cachedPersons = cacheRepository.getCachedPersons()
+            val cachedFarmsMap = cacheRepository.getAllCachedFarms()
             if (cachedPersons.isNotEmpty()) {
                 persons = cachedPersons
                 allFarmsMap = cachedFarmsMap
@@ -93,8 +103,8 @@ fun FarmSelectionScreen(
                 val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
                 if (resp.isSuccessful) {
                     val result = parsePersons(resp.body())
-                    scanDb.cachePersons(result.persons)
-                    scanDb.cacheAllFarms(result.farmsByPersonId)
+                    cacheRepository.cachePersons(result.persons)
+                    cacheRepository.cacheAllFarms(result.farmsByPersonId)
                     persons = result.persons
                     allFarmsMap = result.farmsByPersonId
                 }

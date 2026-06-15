@@ -60,6 +60,8 @@ private val DIVIDER_CLR      = ScanDivider
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MyAnimalsScreen(
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
+    animalRepository: vet.buffalo.scanner.data.repositories.AnimalRepository,
     animals: List<AnimalRecord> = emptyList(),
     onBack:  () -> Unit          = {}
 ) {
@@ -70,7 +72,11 @@ fun MyAnimalsScreen(
                 colors = listOf(PRIMARY_COLOR, Color(0xFF3F6F6F))
             ))
     ) {
-        PersonsTab(onBack = onBack)
+        PersonsTab(
+            cacheRepository = cacheRepository,
+            animalRepository = animalRepository,
+            onBack = onBack
+        )
     }
 }
 
@@ -79,10 +85,13 @@ fun MyAnimalsScreen(
 // ══════════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun PersonsTab(onBack: () -> Unit = {}) {
+private fun PersonsTab(
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
+    animalRepository: vet.buffalo.scanner.data.repositories.AnimalRepository,
+    onBack: () -> Unit = {}
+) {
     val context           = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val scanDb            = remember { ScanDatabaseHelper(context) }
 
     var persons      by remember { mutableStateOf<List<PersonItem>>(emptyList()) }
     var allFarmsMap  by remember { mutableStateOf<Map<Long, List<FarmItem>>>(emptyMap()) }
@@ -105,8 +114,8 @@ private fun PersonsTab(onBack: () -> Unit = {}) {
     // Load persons: cache first, then API refresh
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            val cached = scanDb.getCachedPersons()
-            val cachedFarms = scanDb.getAllCachedFarms()
+            val cached = cacheRepository.getCachedPersons()
+            val cachedFarms = cacheRepository.getAllCachedFarms()
             if (cached.isNotEmpty()) {
                 persons     = cached
                 allFarmsMap = cachedFarms
@@ -118,8 +127,8 @@ private fun PersonsTab(onBack: () -> Unit = {}) {
                 val resp = vet.buffalo.scanner.api.authApi.getUserPersons()
                 if (resp.isSuccessful) {
                     val result = parsePersons(resp.body())
-                    scanDb.cachePersons(result.persons)
-                    scanDb.cacheAllFarms(result.farmsByPersonId)
+                    cacheRepository.cachePersons(result.persons)
+                    cacheRepository.cacheAllFarms(result.farmsByPersonId)
                     persons     = result.persons
                     allFarmsMap = result.farmsByPersonId
                 }
@@ -135,7 +144,7 @@ private fun PersonsTab(onBack: () -> Unit = {}) {
     if (selectedFarm != null && selectedPerson != null) {
         FarmAnimalsPage(
             farm   = selectedFarm!!,
-            scanDb = scanDb,
+            animalRepository = animalRepository,
             onBack = { selectedFarm = null }
         )
         return
@@ -444,7 +453,7 @@ private fun FarmListCard(farm: FarmItem, onClick: () -> Unit) {
 @Composable
 private fun FarmAnimalsPage(
     farm   : FarmItem,
-    scanDb : ScanDatabaseHelper,
+    animalRepository: vet.buffalo.scanner.data.repositories.AnimalRepository,
     onBack : () -> Unit
 ) {
     var farmAnimals by remember { mutableStateOf<List<AnimalRecord>>(emptyList()) }
@@ -453,7 +462,7 @@ private fun FarmAnimalsPage(
     LaunchedEffect(farm.id) {
         withContext(Dispatchers.IO) {
             // 1. Show cached data immediately — instant, no network needed
-            farmAnimals = scanDb.getAnimalsForFarm(farm.id.toString())
+            farmAnimals = animalRepository.getAnimalsForFarm(farm.id.toString())
             loading = false
 
             // 2. Refresh from API using the bunr UUID
@@ -465,9 +474,9 @@ private fun FarmAnimalsPage(
                         val fresh = parseAnimals(resp.body())
                         // Clear this farm's cached animals first so any animals
                         // deleted on the server are also removed locally.
-                        scanDb.deleteAnimalsForFarm(farm.id.toString())
-                        fresh.forEach { scanDb.upsertAnimal(it) }
-                        farmAnimals = scanDb.getAnimalsForFarm(farm.id.toString())
+                        animalRepository.deleteAnimalsForFarm(farm.id.toString())
+                        fresh.forEach { animalRepository.upsertAnimal(it) }
+                        farmAnimals = animalRepository.getAnimalsForFarm(farm.id.toString())
                     }
                 } catch (_: Exception) {
                     // Offline or server error — keep showing cached data as-is

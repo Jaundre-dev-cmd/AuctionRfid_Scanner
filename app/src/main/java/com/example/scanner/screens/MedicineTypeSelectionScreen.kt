@@ -34,6 +34,7 @@ private fun shouldFilterOutMedicineType(name: String): Boolean {
 
 @Composable
 fun MedicineTypeSelectionScreen(
+    cacheRepository: vet.buffalo.scanner.data.repositories.CacheRepository,
     onTypeSelected: (MedicineType) -> Unit
 ) {
     var types    by remember { mutableStateOf<List<MedicineType>>(emptyList()) }
@@ -41,7 +42,6 @@ fun MedicineTypeSelectionScreen(
     var errorMsg  by remember { mutableStateOf<String?>(null) }
     val scope   = rememberCoroutineScope()
     val context = LocalContext.current
-    val scanDb  = remember { ScanDatabaseHelper(context) }
 
     fun loadFromApi() {
         isLoading = true
@@ -54,7 +54,7 @@ fun MedicineTypeSelectionScreen(
                     types = fetched
                         .filter { !shouldFilterOutMedicineType(it.name) }
                         .sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
-                    scanDb.cacheMedicineTypes(fetched)
+                    cacheRepository.cacheMedicineTypes(fetched)
                     errorMsg = null
                 } else {
                     if (types.isEmpty()) errorMsg = "Failed to load types (${resp.code()})"
@@ -69,7 +69,7 @@ fun MedicineTypeSelectionScreen(
 
     LaunchedEffect(Unit) {
         // Show cached types immediately — vaccines first, then alphabetical
-        val cached = scanDb.getCachedMedicineTypes()
+        val cached = cacheRepository.getCachedMedicineTypes()
         if (cached.isNotEmpty()) {
             types     = cached
                 .filter { !shouldFilterOutMedicineType(it.name) }
@@ -85,7 +85,7 @@ fun MedicineTypeSelectionScreen(
                     types = fetched
                         .filter { !shouldFilterOutMedicineType(it.name) }
                         .sortedWith(compareByDescending<MedicineType> { it.isVaccine }.thenBy { it.name.lowercase() })
-                    scanDb.cacheMedicineTypes(fetched)
+                    cacheRepository.cacheMedicineTypes(fetched)
                 }
             } catch (_: Exception) { }
             finally { isLoading = false }
