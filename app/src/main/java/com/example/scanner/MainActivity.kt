@@ -100,6 +100,8 @@ import java.util.*
 import vet.buffalo.scanner.data.state.ScanSessionStateMachine
 import vet.buffalo.scanner.data.TagHistoryManager
 import vet.buffalo.scanner.data.repositories.*
+import vet.buffalo.scanner.data.models.LinkingParentsViewModel
+import vet.buffalo.scanner.screens.LinkingParentsScreen
 
 private const val TAG_LOCATION = "ScannerLocation"
 
@@ -350,8 +352,8 @@ class MainActivity : ComponentActivity() {
                 val sessionManager = remember(context) { SessionManager(context.applicationContext) }
                 val weightState by weightViewModel.weightState.collectAsState()
 
-                val uiState by stateMachine.state.collectAsState()
                 var selectedSection by currentSection
+                var currentFarmSelection by remember { mutableStateOf<FarmSelection?>(null) }
 
                 LaunchedEffect(weightState.isConnected) {
                     if (weightState.isConnected && selectedSection == AppSection.WEIGHT_SCALE) {
@@ -689,198 +691,206 @@ class MainActivity : ComponentActivity() {
                                 .weight(1f)
                                 .fillMaxWidth()
                         ) {
-                            when (val state = uiState) {
-                                is ScanSessionState.Idle -> {
-                                    when (selectedSection) {
-                                        AppSection.HOME -> HomeMenuScreen(
-                                            onOpenMyPersons = { selectedSection = AppSection.MY_PERSONS },
-                                            onStart = { functions ->
-                                                pendingFunctions = functions
-                                                addingFunctionToSession = false
-                                                stateMachine.onEvent(ScanSessionEvent.OnReset) 
-                                            },
-                                            onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
-                                            isAddingToSession = addingFunctionToSession,
-                                            currentActiveFunctions = activeFunctions,
-                                            onAddToExistingSession = { newFunctions ->
-                                                activeFunctions = activeFunctions + newFunctions
-                                            },
-                                            onSelectionChanged = { homeSelectedFunctions.value = it }
-                                        )
+                            when (selectedSection) {
+                                AppSection.HOME -> HomeMenuScreen(
+                                    onOpenMyPersons = { selectedSection = AppSection.MY_PERSONS },
+                                    onStart = { functions ->
+                                        pendingFunctions = functions
+                                        addingFunctionToSession = false
+                                        selectedSection = AppSection.FARM_SELECTION
+                                    },
+                                    onOpenMyScans = { selectedSection = AppSection.MY_SCANS },
+                                    isAddingToSession = addingFunctionToSession,
+                                    currentActiveFunctions = activeFunctions,
+                                    onAddToExistingSession = { newFunctions ->
+                                        activeFunctions = activeFunctions + newFunctions
+                                    },
+                                    onSelectionChanged = { homeSelectedFunctions.value = it }
+                                )
 
-                                        AppSection.MY_SCANS -> MyScansScreen(
-                                            allScans = allScansFlat,
-                                            animals = animalsForDisplay,
-                                            sessions = savedSessionsForDisplay,
-                                            selectedSessionId = selectedSessionId.value,
-                                            scansInSelected = savedScansForDisplay,
-                                            onSessionClick = { id -> 
-                                                selectedSessionId.value = id
-                                                loadScansForSession(id)
-                                            },
-                                            onBackFromSession = { selectedSessionId.value = null },
-                                            onNavigateBack = { selectedSection = AppSection.HOME }
-                                        )
-
-                                        AppSection.LINK_PARENTS -> {
-                                            LinkingParentsScreen(
-                                                viewModel = LinkingParentsViewModel,
-                                                
-                                                linkableAnimals = sessionFarmAnimals,
-                                                onBack = {
-                                                    selectedSection = AppSection.HOME
-                                                    linkingParentsViewModel.resetSession()
-                                                }
-                                            )
-                                        }
-
-                                        AppSection.SETTINGS -> SettingsScreen(
-                                            currentTone = currentTone.value,
-                                            onToneSelected = { tone -> 
-                                                currentTone.value = tone
-                                                getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
-                                                    .edit().putInt("scan_tone", tone).apply()
-                                            },
-                                            onBack = { selectedSection = AppSection.HOME },
-                                            updateInfo = updateInfo.value,
-                                            blePeripheral = blePeripheral,
-                                            onOpenBleScreen = { selectedSection = AppSection.REMOTE_SCANNER },
-                                            scaleConnected = weightState.isConnected,
-                                            scaleWeight = weightState.formattedWeight(),
-                                            onOpenScaleScreen = { selectedSection = AppSection.WEIGHT_SCALE }
-                                        )
-
-                                        AppSection.MY_PERSONS -> MyAnimalsScreen(
-                                            cacheRepository = cacheRepository,
-                                            animalRepository = animalRepository,
-                                            onBack = { selectedSection = AppSection.HOME }
-                                        )
-
-                                        AppSection.WEIGHT_SCALE -> WeightScreen(
-                                            scaleConnected = weightState.isConnected,
-                                            scaleWeight = weightState.formattedWeight(),
-                                            scaleStatusText = weightState.statusText,
-                                            scaleIsStable = weightState.isStable,
-                                            scaleIsZero = weightState.isZero,
-                                            scaleIsNet = weightState.isNet,
-                                            scaleIsOverflow = weightState.isOverflow,
-                                            scaleError = weightState.error,
-                                            onConnect = { device -> weightViewModel.connect(device) },
-                                            onDisconnect = { weightViewModel.disconnect() }
-                                        )
-
-                                        AppSection.REMOTE_SCANNER -> BleScreen(
-                                            controller = blePeripheral,
-                                            scannedTags = bleScannedTags
-                                        )
+                                AppSection.FARM_SELECTION -> FarmSelectionScreen(
+                                    cacheRepository = cacheRepository,
+                                    onConfirm = { selection ->
+                                        currentFarmSelection = selection
                                         
-                                        else -> {
-                                            selectedSection = AppSection.HOME
+                                        // Load animals for the selected farm immediately
+                                        lifecycleScope.launch {
+                                           val animals = animalRepository.getAnimalsForFarm(selection.bunrId.toString())
+                                           sessionFarmAnimals.clear()
+                                           sessionFarmAnimals.addAll(animals)
                                         }
+
+                                        when {
+                                            AppSection.LINK_PARENTS in pendingFunctions -> {
+                                                // 1. Create a session for the linking flow
+                                                val sessionId = scanRepository.createSession(
+                                                    name = "Link Parents - ${selection.farmName ?: selection.bunrName}",
+                                                    personName = selection.personName,
+                                                    farmName = selection.farmName ?: selection.bunrName
+                                                )
+                                                
+                                                // 2. Set state in the linking ViewModel
+                                                linkingParentsViewModel.selectedFarm = selection
+                                                linkingParentsViewModel.setSessionId(sessionId)
+                                                activeSessionId.value = sessionId
+
+                                                // 3. Navigate directly to the linking screen
+                                                selectedSection = AppSection.LINK_PARENTS
+                                                pendingFunctions = emptySet()
+                                            }
+                                            AppSection.VACCINATION in pendingFunctions -> {
+                                                // Go to medicine selection flow
+                                                selectedSection = AppSection.MEDICINE_TYPE_SELECTION
+                                            }
+                                            else -> {
+                                                // Standard session flow for other functions (Weight In, Count, etc.)
+                                                val functionNames = pendingFunctions.joinToString(", ") { it.name }
+                                                val sessionId = scanRepository.createSession(
+                                                    name = "$functionNames - ${selection.farmName ?: selection.bunrName}",
+                                                    personName = selection.personName,
+                                                    farmName = selection.farmName ?: selection.bunrName
+                                                )
+                                                activeSessionId.value = sessionId
+                                                scannedTags.clear()
+                                                selectedSection = AppSection.VACCINATION
+                                            }
+                                        }
+                                    },
+                                    onSkip = { selectedSection = AppSection.HOME }
+                                )
+
+                                AppSection.MEDICINE_TYPE_SELECTION -> MedicineTypeSelectionScreen(
+                                    cacheRepository = cacheRepository,
+                                    onTypeSelected = { type ->
+                                        selectedMedicineTypeId.value = type.id
+                                        selectedMedicineTypeName.value = type.name
+                                        selectedSection = AppSection.VACCINE_SELECTION
                                     }
-                                }
+                                )
 
-// In MainActivity.kt inside setContent
-is ScanSessionState.PersonSelected -> {
-    FarmSelectionScreen(
-        cacheRepository = cacheRepository,
-        onConfirm = { selection ->
-            if (AppSection.LINK_PARENTS in pendingFunctions) {
-                // Set the farm in the linking ViewModel
-                linkingParentsViewModel.selectedFarm = selection
-
-                lifecycleScope.launch {
-                   val animals = animalRepository.getAnimalsByFarm(selection.bunrId.toString())
-                   sessionFarmAnimals.clear()
-                   sessionFarmAnimals.addAll(animals)
-
-                }
-                // Navigate directly to the linking screen
-                selectedSection = AppSection.LINK_PARENTS
-                pendingFunctions = emptySet()
-            } else {
-                // Standard session flow
-                stateMachine.onEvent(ScanSessionEvent.OnFarmSelected(selection.toFarmItem()))
-            }
-        },
-        onSkip = { /* ... */ }
-    )
-}
-
-                                is ScanSessionState.FarmSelected -> {
-                                    MedicineTypeSelectionScreen(
-                                        cacheRepository = cacheRepository,
-                                        onTypeSelected = { type ->
-                                            stateMachine.onEvent(ScanSessionEvent.OnStartSession(type.name, type.name))
+                                AppSection.VACCINE_SELECTION -> VaccineSelectionScreen(
+                                    cacheRepository = cacheRepository,
+                                    medicineTypeId = selectedMedicineTypeId.value,
+                                    medicineTypeName = selectedMedicineTypeName.value,
+                                    onNext = { medicines ->
+                                        val selection = currentFarmSelection
+                                        val vaccineNames = medicines.joinToString(", ") { it.name }
+                                        selectedVaccine.value = vaccineNames
+                                        
+                                        val sessionId = scanRepository.createSession(
+                                            name = "$vaccineNames - ${selection?.farmName ?: selection?.bunrName ?: "Manual"}",
+                                            personName = selection?.personName ?: "Manual",
+                                            farmName = selection?.farmName ?: selection?.bunrName ?: "Manual"
+                                        )
+                                        activeSessionId.value = sessionId
+                                        scannedTags.clear()
+                                        
+                                        // Load animals for the selected farm if not already loaded
+                                        if (selection != null) {
+                                            lifecycleScope.launch {
+                                                val animals = animalRepository.getAnimalsForFarm(selection.bunrId.toString())
+                                                sessionFarmAnimals.clear()
+                                                sessionFarmAnimals.addAll(animals)
+                                            }
                                         }
-                                    )
-                                }
+                                        
+                                        selectedSection = AppSection.VACCINATION
+                                    }
+                                )
 
-                                is ScanSessionState.Scanning -> {
-                                    ScanScreen(
-                                        scannedTags = scannedTags,
-                                        onDeleteTag = { id -> 
-                                            scannedTags.removeAll { it.id == id }
-                                            scanRepository.deleteScan(id)
-                                        },
-                                        onEditTag = { editingTag = it },
-                                        locationState = latestLocation,
-                                        showMarkBar = groupsActive.value,
-                                        currentMarkNumber = currentMarkNumber.value,
-                                        currentMarkName = currentMarkName.value,
-                                        onPreviousMark = { if (currentMarkNumber.value > 1) currentMarkNumber.value-- },
-                                        onNextMark = { currentMarkNumber.value++ },
-                                        onRenameMark = { currentMarkName.value = it },
-                                        scannerReady = isScannerReady(serialStatusState.value),
-                                        selectedVaccine = selectedVaccine.value,
-                                        selectedDosage = selectedDosage.value,
-                                        selectedDosageUnit = selectedDosageUnit.value,
-                                        administeredBy = administeredBy.value,
-                                        signedBy = signedBy.value,
-                                        activeModes = activeFunctions.map { it.title },
-                                        onAddFunction = { addingFunctionToSession = true },
-                                        onRemoveFunction = { title -> 
-                                            activeFunctions = activeFunctions.filter { it.title != title }.toSet()
-                                        },
-                                        lastScanEvent = lastScanEvent.value
-                                    )
-                                }
+                                AppSection.VACCINATION -> ScanScreen(
+                                    scannedTags = scannedTags,
+                                    onDeleteTag = { id -> 
+                                        scannedTags.removeAll { it.id == id }
+                                        scanRepository.deleteScan(id)
+                                    },
+                                    onEditTag = { editingTag = it },
+                                    locationState = latestLocation,
+                                    showMarkBar = groupsActive.value,
+                                    currentMarkNumber = currentMarkNumber.value,
+                                    currentMarkName = currentMarkName.value,
+                                    onPreviousMark = { if (currentMarkNumber.value > 1) currentMarkNumber.value-- },
+                                    onNextMark = { currentMarkNumber.value++ },
+                                    onRenameMark = { currentMarkName.value = it },
+                                    scannerReady = isScannerReady(serialStatusState.value),
+                                    selectedVaccine = selectedVaccine.value,
+                                    selectedDosage = selectedDosage.value,
+                                    selectedDosageUnit = selectedDosageUnit.value,
+                                    administeredBy = administeredBy.value,
+                                    signedBy = signedBy.value,
+                                    activeModes = activeFunctions.map { it.title },
+                                    onAddFunction = { addingFunctionToSession = true },
+                                    onRemoveFunction = { title -> 
+                                        activeFunctions = activeFunctions.filter { it.title != title }.toSet()
+                                    },
+                                    lastScanEvent = lastScanEvent.value
+                                )
 
-                                is ScanSessionState.SessionReady -> {
-                                    ScanScreen(
-                                        scannedTags = scannedTags,
-                                        onDeleteTag = { id -> 
-                                            scannedTags.removeAll { it.id == id }
-                                            scanRepository.deleteScan(id)
-                                        },
-                                        onEditTag = { editingTag = it },
-                                        locationState = latestLocation,
-                                        showMarkBar = groupsActive.value,
-                                        currentMarkNumber = currentMarkNumber.value,
-                                        currentMarkName = currentMarkName.value,
-                                        onPreviousMark = { if (currentMarkNumber.value > 1) currentMarkNumber.value-- },
-                                        onNextMark = { currentMarkNumber.value++ },
-                                        onRenameMark = { currentMarkName.value = it },
-                                        scannerReady = isScannerReady(serialStatusState.value),
-                                        selectedVaccine = selectedVaccine.value,
-                                        selectedDosage = selectedDosage.value,
-                                        selectedDosageUnit = selectedDosageUnit.value,
-                                        administeredBy = administeredBy.value,
-                                        signedBy = signedBy.value,
-                                        activeModes = activeFunctions.map { it.title },
-                                        onAddFunction = { addingFunctionToSession = true },
-                                        onRemoveFunction = { title -> 
-                                            activeFunctions = activeFunctions.filter { it.title != title }.toSet()
-                                        },
-                                        lastScanEvent = lastScanEvent.value
-                                    )
-                                }
+                                AppSection.MY_SCANS -> MyScansScreen(
+                                    allScans = allScansFlat,
+                                    animals = animalsForDisplay,
+                                    sessions = savedSessionsForDisplay,
+                                    selectedSessionId = selectedSessionId.value,
+                                    scansInSelected = savedScansForDisplay,
+                                    onSessionClick = { id -> 
+                                        selectedSessionId.value = id
+                                        loadScansForSession(id)
+                                    },
+                                    onBackFromSession = { selectedSessionId.value = null },
+                                    onNavigateBack = { selectedSection = AppSection.HOME }
+                                )
 
-                                is ScanSessionState.Error -> {
-                                    CenteredError(
-                                        message = state.message,
-                                        onRetry = { stateMachine.onEvent(ScanSessionEvent.OnReset) }
-                                    )
+                                AppSection.LINK_PARENTS -> LinkingParentsScreen(
+                                    viewModel = linkingParentsViewModel,
+                                    linkableAnimals = sessionFarmAnimals,
+                                    onBack = {
+                                        selectedSection = AppSection.HOME
+                                        linkingParentsViewModel.resetSession()
+                                    }
+                                )
+
+                                AppSection.SETTINGS -> SettingsScreen(
+                                    currentTone = currentTone.value,
+                                    onToneSelected = { tone -> 
+                                        currentTone.value = tone
+                                        getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+                                            .edit().putInt("scan_tone", tone).apply()
+                                    },
+                                    onBack = { selectedSection = AppSection.HOME },
+                                    updateInfo = updateInfo.value,
+                                    blePeripheral = blePeripheral,
+                                    onOpenBleScreen = { selectedSection = AppSection.REMOTE_SCANNER },
+                                    scaleConnected = weightState.isConnected,
+                                    scaleWeight = weightState.formattedWeight(),
+                                    onOpenScaleScreen = { selectedSection = AppSection.WEIGHT_SCALE }
+                                )
+
+                                AppSection.MY_PERSONS -> MyAnimalsScreen(
+                                    cacheRepository = cacheRepository,
+                                    animalRepository = animalRepository,
+                                    onBack = { selectedSection = AppSection.HOME }
+                                )
+
+                                AppSection.WEIGHT_SCALE -> WeightScreen(
+                                    scaleConnected = weightState.isConnected,
+                                    scaleWeight = weightState.formattedWeight(),
+                                    scaleStatusText = weightState.statusText,
+                                    scaleIsStable = weightState.isStable,
+                                    scaleIsZero = weightState.isZero,
+                                    scaleIsNet = weightState.isNet,
+                                    scaleIsOverflow = weightState.isOverflow,
+                                    scaleError = weightState.error,
+                                    onConnect = { device -> weightViewModel.connect(device) },
+                                    onDisconnect = { weightViewModel.disconnect() }
+                                )
+
+                                AppSection.REMOTE_SCANNER -> BleScreen(
+                                    controller = blePeripheral,
+                                    scannedTags = bleScannedTags
+                                )
+                                
+                                else -> {
+                                    selectedSection = AppSection.HOME
                                 }
                             }
                         }
@@ -1445,18 +1455,42 @@ is ScanSessionState.PersonSelected -> {
         }
     }
 
-private fun addTag(tagId: String) {
-    val normalizedTag = ScanSyncManager.normalizeTagNumber(tagId)
-    if (normalizedTag.isBlank()) return
-    
-    // Route to Linking Parents if active
-    if (currentSection.value == AppSection.LINK_PARENTS && linkingParentsViewModel.selectedFarm != null) {
-        linkingParentsViewModel.handleTagScanned(normalizedTag)
-        vibrateOnScan()
-        return
-    }
+    private fun addTag(tagId: String) {
+        val normalizedTag = ScanSyncManager.normalizeTagNumber(tagId)
+        if (normalizedTag.isBlank()) return
+        
+        // Route to Linking Parents if active
+        if (currentSection.value == AppSection.LINK_PARENTS && linkingParentsViewModel.selectedFarm != null) {
+            linkingParentsViewModel.handleTagScanned(normalizedTag)
+            vibrateOnScan()
+            return
+        }
 
-    // Standard session logic
-    stateMachine.onEvent(ScanSessionEvent.OnTagScanned(normalizedTag))
-    vibrateOnScan()
+        // Standard session logic
+        val sessionId = activeSessionId.value
+        if (sessionId != null) {
+            lifecycleScope.launch {
+                val animal = animalRepository.findAnimalByRfidTag(normalizedTag)
+                val scan = ScannedTag(
+                    id = java.util.UUID.randomUUID().toString(),
+                    tagId = normalizedTag,
+                    visualTagNumber = animal?.visualTag,
+                    animalUuid = animal?.id,
+                    timestamp = System.currentTimeMillis(),
+                    syncStatus = SyncStatus.PENDING
+                )
+                scanRepository.saveScan(sessionId, scan)
+                
+                // Update local list if we are on the scan screen
+                if (currentSection.value == AppSection.VACCINATION) {
+                    scannedTags.add(0, scan)
+                }
+                
+                vibrateOnScan()
+                lastScanEvent.value = System.currentTimeMillis()
+            }
+        } else {
+            vibrateOnScan()
+        }
+    }
 }

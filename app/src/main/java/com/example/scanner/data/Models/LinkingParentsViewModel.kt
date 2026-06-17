@@ -7,7 +7,7 @@ import vet.buffalo.scanner.data.AnimalRecord
 import vet.buffalo.scanner.data.repositories.AnimalRepository
 import vet.buffalo.scanner.data.repositories.ScanRepository
 import vet.buffalo.scanner.ScannedTag
-import vet.buffalo.scanner.data.SyncStatus
+import vet.buffalo.scanner.SyncStatus
 import vet.buffalo.scanner.data.ParentInfo
 import vet.buffalo.scanner.data.LinkingPayload
 import vet.buffalo.scanner.screens.FarmSelection
@@ -31,7 +31,14 @@ class LinkingParentsViewModel(
     var showDialogFor by mutableStateOf<String?>(null)
     var pendingTag by mutableStateOf<String?>(null)
 
+    private var activeSessionId: String? = null
+
     // --- Actions ---
+
+    /** Sets the active session ID for linking scans */
+    fun setSessionId(sessionId: String) {
+        activeSessionId = sessionId
+    }
 
     /** Called when a tag is scanned while on the Linking screen */
     fun handleTagScanned(tagId: String) {
@@ -62,6 +69,7 @@ class LinkingParentsViewModel(
     }
 
     private fun saveToBuffer(animal: AnimalRecord) {
+        val sessionId = activeSessionId ?: return
         val tag = ScannedTag(
             id = UUID.randomUUID().toString(),
             tagId = animal.rfidTag ?: "",
@@ -69,10 +77,9 @@ class LinkingParentsViewModel(
             sex = animal.sex,
             dob = animal.dateOfBirth,
             timestamp = System.currentTimeMillis(),
-            syncStatus = SyncStatus.PENDING,
-            farmId = selectedFarm?.bunrId?.toString()
+            syncStatus = SyncStatus.PENDING
         )
-        scanRepository.insertScan(tag)
+        scanRepository.saveScan(sessionId, tag)
     }
 
     /** 
@@ -82,6 +89,7 @@ class LinkingParentsViewModel(
     fun performLink() {
         val currentCalf = calf ?: return
         val currentMother = mother ?: return
+        val sessionId = activeSessionId ?: return
 
         // 1. Build the Mother's data using the LinkingModels
         val motherData = ParentInfo(
@@ -104,12 +112,14 @@ class LinkingParentsViewModel(
             tagId = currentCalf.rfidTag ?: "",
             visualTagNumber = currentCalf.visualTag,
             timestamp = System.currentTimeMillis(),
-            syncStatus = SyncStatus.PENDING,
-            jsonData = jsonString, // This contains the "parents": [...] array
-            farmId = selectedFarm?.bunrId?.toString()
+            syncStatus = SyncStatus.PENDING
         )
         
-        scanRepository.insertScan(linkScan)
+        scanRepository.saveScan(
+            sessionId = sessionId,
+            scan = linkScan,
+            cachedPayload = jsonString // This contains the "parents": [...] array
+        )
         
         // 5. Reset the screen for the next pair of animals
         resetSession()

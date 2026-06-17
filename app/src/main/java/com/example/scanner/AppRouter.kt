@@ -46,6 +46,8 @@ fun navigateBack(
         return AppSection.VACCINATION to false
     }
     return when (current) {
+        AppSection.FARM_SELECTION -> AppSection.HOME to addingFunctionToSession
+        AppSection.MEDICINE_TYPE_SELECTION -> AppSection.FARM_SELECTION to addingFunctionToSession
         AppSection.VACCINE_SELECTION -> AppSection.MEDICINE_TYPE_SELECTION to addingFunctionToSession
         AppSection.ADMINISTERED_BY   -> AppSection.VACCINE_SELECTION to addingFunctionToSession
         AppSection.WEIGHT_SCALE      -> AppSection.SETTINGS to addingFunctionToSession
